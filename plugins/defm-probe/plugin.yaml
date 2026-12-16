@@ -1,0 +1,48 @@
+# 깊이 특징 보기 — RealSense depth 를 DeFM(깊이 전용 사전학습 인코더)에 넣어 특징을 PCA·클릭 유사도로 본다.
+#   depth 세그먼트(rsd 의 gray_linear uint8) ──▶ 미터로 되돌림 ──▶ DeFM ──▶ PCA · 유사도 ──▶ 자기 화면
+#   같은 장면을 ImageNet ResNet18 (depth 회색조 · 컬러) 에도 넣어 나란히 — ACT 에 depth 를 그냥 넣으면 받는 쪽이 그것이다
+#   팔을 쓰지 않는다. 정책에 넣기 전 새니티 체크 — 사과·테이블·그리퍼가 특징에서 갈리나, 조명을 바꿔도 그대로인가
+#   DeFM 코드는 defm/ (pip defm 1.1.0 원본, Apache-2.0) — pip 판은 numpy<2 를 걸어 시스템 numpy 를 가린다
+name: defm-probe
+version: 0.1.0
+requires: { piper: ">=0.5.20" }   # serve_ui · forwarded_prefix (ui: server)
+title: "깊이 특징 보기 (DeFM)"
+description: "RealSense depth 를 깊이 전용 사전학습 인코더(DeFM)에 넣어 특징 PCA·클릭 유사도를 보여 준다. ImageNet ResNet18(depth 회색조·컬러)과 나란히 비교"
+entry: main.py
+python: system
+ui: server
+
+cameras:
+  - { key: depth, label: "깊이 (RealSense Depth 스트림)", required: true }
+  - { key: color, label: "컬러 (비교용 · 같은 RealSense 의 Color)", required: false }
+
+config:
+  # 화면에서도 바꿀 수 있다(다음 프레임부터). ViT-L 은 처음 고를 때 1.2GB 를 받는다
+  - { key: model, kind: select, default: "defm_resnet18", options: ["defm_resnet18", "defm_vit_s14", "defm_vit_l14"], label: "DeFM 모델 — resnet18 이 ACT 백본 자리 후보" }
+  # BiFPN 은 P4 만 살아 있다 — P3·P5 는 위치마다 같은 값이라 뺐다 (main.py TAPS)
+  - { key: tap, kind: select, default: "P4", options: ["P4", "layer2", "layer3", "layer4"], label: "CNN 특징 지점 — P4 = BiFPN 1/16 (증류 대상), layer2·3·4 = BiFPN 앞 1/8·1/16·1/32 (layer4 가 ACT 가 쓰는 자리). ViT 는 패치 토큰 고정" }
+  - { key: invalid, kind: select, default: "inpaint", options: ["inpaint", "far", "zero"], label: "못 읽은 픽셀 — inpaint 주변으로 메움 · far 가장 먼 값 · zero 0m 그대로(라이브러리 기본 — 상대 채널이 무너지는 것을 보는 용도)" }
+  # rsd 의 깊이 인코딩(카메라의 depth-encoding)과 같아야 한다 — 다르면 거리를 틀리게 되돌린다
+  - { key: near_mm, kind: number, default: 150, min: 0, max: 10000, step: 10, label: "인코딩 near(mm) — 카메라의 깊이 인코딩과 같게" }
+  - { key: far_mm, kind: number, default: 1200, min: 10, max: 20000, step: 10, label: "인코딩 far(mm) — 카메라의 깊이 인코딩과 같게" }
+  - { key: input_h, kind: number, default: 448, min: 112, max: 896, step: 16, label: "인코더 입력 높이(px) — 폭은 비율대로" }
+  - { key: baseline, kind: bool, default: true, label: "비교: ImageNet ResNet18 에도 넣기 (depth 회색조 · 컬러)" }
+  - { key: fps, kind: number, default: 3, min: 0.5, max: 15, step: 0.5, label: "처리 주기(fps)" }
+  - { key: device, kind: select, default: "cuda:0", options: ["cuda:0", "cpu"], label: "장치" }
+
+permissions: []
+
+resources:
+  gpu: true
+
+commands: [ref_set, ref_clear, snapshot]
+
+outputs:
+  previews: ["det_defm_pca"]
+  state:
+    - { key: phase, label: "단계" }
+    - { key: model, label: "모델" }
+    - { key: infer_ms, label: "DeFM 추론(ms)" }
+    - { key: invalid_pct, label: "못 읽은 픽셀(%)" }
+    - { key: depth_range, label: "유효 거리(mm)" }
+    - { key: stability, label: "기준 대비 유사도" }
