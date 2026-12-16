@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>녹화 점검</title>
+<style>
+  :root { --bg:#171717; --panel:#262626; --line:#404040; --text:#e5e5e5; --muted:#a3a3a3;
+          --good:#22a06b; --note:#3b82f6; --check:#d99a00; --redo:#d64545; --accent:#3b82f6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Noto Sans KR", sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:1.05rem; margin:0; }
+  #run { font-size:.8rem; color:var(--muted); }
+  .hbtn { background:#404040; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:.8rem; cursor:pointer; }
+  .hbtn.on { border-color:var(--accent); color:#cfe0ff; }
+  #estop { margin-left:auto; background:#b91c1c; color:#fff; border:0; border-radius:6px; padding:8px 14px; font-weight:700; cursor:pointer; }
+  main { max-width:880px; margin:0 auto; padding:14px; display:grid; gap:14px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:16px; }
+  #rec { display:flex; gap:14px; flex-wrap:wrap; color:var(--muted); font-size:.9rem; }
+  #rec b { color:var(--text); }
+  .top { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .chip { display:inline-block; background:#404040; border:1px solid #525252; border-radius:6px; padding:3px 8px; margin:0 6px 6px 0; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .ok { color:#4ade80; } .warn { color:#f87171; }
+  select { background:#171717; color:inherit; border:1px solid #525252; border-radius:6px; padding:6px; }
+  .badge { font-weight:700; font-size:1.25rem; padding:6px 14px; border-radius:8px; color:#fff; }
+  .b-good { background:var(--good); } .b-note { background:var(--note); } .b-check { background:var(--check); } .b-redo { background:var(--redo); } .b-none { background:#4b5563; }
+  .ep { color:var(--muted); }
+  ul.reasons { margin:12px 0 0; padding:0; list-style:none; display:grid; gap:6px; }
+  ul.reasons li { padding:8px 10px; border-radius:6px; background:#171717; border-left:4px solid var(--line); }
+  ul.reasons li small { display:block; color:var(--muted); margin-top:3px; }
+  li.l-good { border-color:var(--good); } li.l-note { border-color:var(--note); } li.l-check { border-color:var(--check); } li.l-redo { border-color:var(--redo); }
+  .actions { margin-top:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  button.act { border:0; border-radius:6px; padding:9px 16px; font-weight:600; cursor:pointer; background:var(--accent); color:#fff; }
+  button.act:disabled { background:#374151; color:#9ca3af; cursor:not-allowed; }
+  .note { color:var(--muted); font-size:.85rem; }
+  details { margin-top:10px; color:var(--muted); font-size:.85rem; }
+  details pre { white-space:pre-wrap; background:#171717; padding:10px; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:.86rem; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  #counts { display:flex; gap:14px; flex-wrap:wrap; font-size:.9rem; margin-bottom:8px; }
+  .empty { color:var(--muted); }
+  #crit { display:none; } #crit.open { display:block; }
+  /* 작은 창 — 녹화 화면 옆에 붙여 두는 모드 (?compact=1 또는 창 폭 520px 이하) */
+  body.compact main { padding:8px; gap:8px; } body.compact #histp, body.compact details, body.compact ul.reasons li small { display:none; }
+  @media (max-width: 520px) { #histp, details, ul.reasons li small { display:none; } main { padding:8px; } }
+  /* 작은 창 = Studio 수집 화면의 "녹화 점검" 칸과 같은 모양 (같은 page_card 를 같은 규칙으로 그린다) */
+  #pc { display:block; } #card { display:none !important; }
+  body:not(.compact) #pc .tools { display:none; }
+  body.compact { background:#171717; }
+  body.compact header, body.compact section { display:none !important; }
+  body.compact #pc { display:block; padding:12px; }
+  .pc { background:#262626; border:1px solid #404040; border-left-width:4px; border-radius:8px; padding:16px; display:grid; gap:12px; }
+  .pc.good { border-left-color:#22c55e } .pc.note { border-left-color:#3b82f6 } .pc.check { border-left-color:#f59e0b }
+  .pc.redo { border-left-color:#ef4444 } .pc.info { border-left-color:#737373 }
+  .pc .hd { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .pc h3 { margin:0; font-size:14px; font-weight:600; } .pc .sub { font-size:12px; color:#737373; }
+  .pc .pill { display:inline-block; padding:2px 8px; border-radius:4px; font-size:12px; font-weight:500; }
+  .pill.good { background:rgba(34,197,94,.2); color:#4ade80 } .pill.note { background:rgba(59,130,246,.2); color:#93c5fd }
+  .pill.check { background:rgba(245,158,11,.2); color:#fbbf24 } .pill.redo { background:rgba(239,68,68,.2); color:#f87171 }
+  .pill.info { background:#404040; color:#d4d4d4 }
+  .pc ul { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+  .pc li { display:flex; gap:8px; font-size:14px; color:#e5e5e5; line-height:1.35; }
+  .pc li i { margin-top:6px; width:6px; height:6px; border-radius:50%; flex:none; }
+  i.good { background:#22c55e } i.note { background:#60a5fa } i.check { background:#fbbf24 } i.redo { background:#f87171 } i.info { background:#737373 }
+  .pc .nt { font-size:12px; color:#737373; margin:0; }
+  .pc button.go { width:100%; padding:8px 12px; border:0; border-radius:4px; background:#d97706; color:#fff; font-size:14px; cursor:pointer; }
+  .pc button.go:hover { background:#f59e0b; }
+  .pc .wait { font-size:13px; color:#a3a3a3; }
+  .pc .tools { display:flex; gap:6px; } .pc .tools button { flex:1; padding:5px; font-size:12px; background:#404040; color:#d4d4d4; border:0; border-radius:4px; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>녹화 점검</h1>
+  <span id="run">…</span>
+  <button class="hbtn" id="notif" title="판정이 나오면 바탕화면 알림을 띄운다">알림 켜기</button>
+  <button class="hbtn" id="sound" title="재녹화 필요·검토 필요일 때 소리">소리 끔</button>
+  <button class="hbtn" id="mini" title="녹화 화면 옆에 붙여 둘 작은 창을 연다">작은 창</button>
+  <button class="hbtn" id="critBtn">기준 보기</button>
+  <button id="estop" title="긴급 정지">E-STOP</button>
+</header>
+<main>
+  <section class="panel" id="rec"><span>녹화 상태를 기다리는 중…</span></section>
+  <div id="pc"></div>
+  <section class="panel" id="crit"></section>
+  <section class="panel" id="sum" style="display:none"></section>
+  <section class="panel" id="del" style="display:none"></section>
+  <section class="panel" id="card"><div class="empty">아직 점검한 에피소드가 없습니다. 수집 화면에서 녹화를 시작하세요.</div></section>
+  <section class="panel" id="histp">
+    <div id="counts"></div>
+    <table><thead><tr><th>에피소드</th><th>길이</th><th>판정</th><th>주된 이유</th></tr></thead><tbody id="hist"></tbody></table>
+  </section>
+</main>
+<script>
+  // 이 화면은 /plugins/<name>/ui/ 에 붙는다. 같은 출처라 세션 쿠키가 그대로 간다.
+  // ⚠ alert·confirm·prompt 를 쓰지 않는다 — heartbeat 가 멈춰 녹화가 강제 종료된다 (플러그인 가이드 §7).
+  const name = location.pathname.split('/')[2] || 'episode-check'
+  const $ = (id) => document.getElementById(id)
+  const LV = { '사용 가능': 'good', '트리밍 대상': 'note', '검토 필요': 'check', '재녹화 필요': 'redo', '다시 찍음': 'none' }
+  const PHASE = { idle: '대기', recording: '녹화 중', resetting: '리셋 시간 (다시 찍기 가능)', saving: '저장 중', done: '끝', uploading: '업로드 중' }
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+  // 데이터셋 번호는 0부터지만 사람은 1부터 센다 — 화면에서만 +1 (기록 파일은 데이터셋 번호 그대로)
+  const epNo = (n) => (n == null || n === '' ? '' : Number(n) + 1)
+  // 플러그인은 컨테이너(UTC)에서 돈다 — 시각은 브라우저의 지역 시간으로 바꿔 보여 준다
+  // 에피소드 길이(녹화 시작~끝)와 동작 시간(처음 움직임~마지막 움직임) — 시각보다 판단에 필요하다
+  const f1 = (x) => Number(x).toFixed(1)
+  const dur = (m) => {
+    if (!m || m.duration_s == null) return ''
+    if (m.active_s == null) return `길이 ${f1(m.duration_s)}초 (움직임 없음)`
+    return `길이 ${f1(m.duration_s)}초 = 시작 전 ${f1(m.lead_idle_s)}초 + 동작 ${f1(m.active_s)}초 + 끝난 뒤 ${f1(m.tail_idle_s)}초`
+  }
+  const hhmmss = (r) => r && r.ts ? new Date(r.ts * 1000).toLocaleTimeString('ko-KR', { hour12: false }) : (r && r.at) || ''
+  // 보는 사람마다의 편의 설정 — 브라우저에만 남는다(없어도 화면은 돈다)
+  const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem('ec_' + k); localStorage.setItem('ec_' + k, v) } catch { return null } }
+  if (new URLSearchParams(location.search).get('compact') === '1') document.body.classList.add('compact')
+  let ac = null                       // 소리 장치 — 첫 클릭 때 만든다(아래 unlock)
+  let busy = false, lastKey = '', lastAlerted = pref('alerted') || '', soundOn = pref('sound') === '1'
+
+  function setButtons() {
+    const n = $('notif'), s = $('sound')
+    const granted = 'Notification' in window && Notification.permission === 'granted'
+    n.textContent = granted ? '알림 켜짐' : '알림 켜기'; n.classList.toggle('on', granted)
+    const blocked = soundOn && (!ac || ac.state !== 'running')
+    s.textContent = soundOn ? (blocked ? '소리 켬 (화면을 한 번 클릭하세요)' : '소리 켬') : '소리 끔'; s.classList.toggle('on', soundOn && !blocked)
+  }
+  $('notif').onclick = async () => { if ('Notification' in window) { try { await Notification.requestPermission() } catch {} } setButtons() }
+  $('sound').onclick = () => { unlock(); soundOn = !soundOn; pref('sound', soundOn ? '1' : '0'); setButtons(); if (soundOn) setTimeout(() => beep('검토 필요'), 50) }
+  $('mini').onclick = () => window.open(location.pathname + '?compact=1', 'ec_mini', 'width=460,height=380')
+  $('critBtn').onclick = () => $('crit').classList.toggle('open')
+  setButtons()
+
+  // 크롬은 사람이 페이지를 한 번 누르기 전에는 소리를 막는다(새로고침하면 다시 막힌다).
+  // 그래서 소리 장치는 첫 클릭 때 하나 만들어 두고 계속 쓴다. 막혀 있으면 버튼에 알린다.
+  const unlock = () => { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume() } catch {} ; setButtons() }
+  document.addEventListener('pointerdown', unlock)
+  function beep(verdict) {
+    try {
+      if (!ac || ac.state !== 'running') return false
+      const tones = verdict === '재녹화 필요' ? [660, 440] : [660]
+      tones.forEach((f, i) => {
+        const o = ac.createOscillator(), g = ac.createGain()
+        o.frequency.value = f; o.connect(g); g.connect(ac.destination)
+        g.gain.setValueAtTime(0.25, ac.currentTime + i * 0.25); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + i * 0.25 + 0.22)
+        o.start(ac.currentTime + i * 0.25); o.stop(ac.currentTime + i * 0.25 + 0.23)
+      })
+      return true
+    } catch { return false }
+  }
+
+  // 새 판정이 나오면 한 번만 알린다 — 탭 제목, 바탕화면 알림, 소리
+  function announce(c) {
+    if (!c || c.rerecorded) return
+    const key = `${c.episode}@${c.ts}`
+    if (key === lastAlerted) return
+    lastAlerted = key; pref('alerted', key)
+    const reason = (c.findings || []).find((f) => f.level !== '사용 가능' && f.level !== '트리밍 대상') || (c.findings || []).find((f) => f.level !== '사용 가능')
+    const text = `에피소드 ${epNo(c.episode)}: ${c.verdict}${reason ? ' — ' + reason.text : ''}`
+    // 알림·소리는 검토 필요 이상에만 — 참고(가벼운 습관)까지 울리면 경고를 무시하게 된다
+    if (c.verdict === '검토 필요' || c.verdict === '재녹화 필요') {
+      if (soundOn) beep(c.verdict)
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { new Notification('녹화 점검', { body: text + (c.can_rerecord ? '\n리셋 시간 안에 다시 찍을 수 있습니다' : ''), tag: 'episode-check' }) } catch {}
+      }
+    }
+  }
+
+  function renderCard(c, recPhase) {
+    document.title = c ? `${c.rerecorded ? '다시 찍음' : c.verdict} · 에피소드 ${epNo(c.episode)} — 녹화 점검` : '녹화 점검'
+    if (!c) return
+    const key = JSON.stringify(c) + recPhase
+    if (key === lastKey) return          // 바뀐 것이 없으면 다시 그리지 않는다(열어 둔 측정값이 닫히지 않게)
+    lastKey = key
+    const lv = c.rerecorded ? 'none' : (LV[c.verdict] || 'none')
+    const label = c.rerecorded ? '다시 찍음' : c.verdict
+    const can = c.can_rerecord && !c.rerecord_requested
+    let why = ''
+    if (c.rerecord_requested) why = '다시 찍기를 요청했습니다. 리셋 시간이 끝나면 같은 번호로 다시 녹화합니다.'
+    else if (c.rerecorded) why = '이 에피소드는 다시 찍었습니다.'
+    else if (can) why = '리셋 동안 누르면 이 에피소드를 버리고 다시 찍습니다. 놓쳐도 [나중에 지울 목록에 넣기]로 녹화가 끝난 뒤 뺄 수 있습니다.'
+    else why = c.marked ? '나중에 지울 목록에 있습니다. 녹화가 끝나면 위 칸에서 뺀 사본을 만듭니다.' : '다시 찍기 시간은 지났습니다. 빼고 싶으면 나중에 지울 목록에 넣으세요.'
+    const refNote = (c.ref_n ?? 0) < (c.ref_need ?? 3)
+      ? `<div class="note" style="margin-top:8px">길이·멈춤·떨림 비교는 정상 에피소드가 ${esc(c.ref_need)}개 쌓인 뒤부터 합니다 (지금 ${esc(c.ref_n)}개).</div>` : ''
+    $('card').innerHTML = `
+      <div class="top"><span class="badge b-${lv}">${esc(label)}</span>
+        <span class="ep">에피소드 ${esc(epNo(c.episode))}${c.total ? ' / ' + esc(c.total) : ''} · ${esc(dur(c.metrics))}</span></div>
+      <ul class="reasons">${(c.findings || []).map((f) => `<li class="l-${LV[f.level] || 'none'}">${esc(f.text)}${f.why && f.level !== '사용 가능' ? `<small>왜 문제인가: ${esc(f.why)}</small>` : ''}</li>`).join('')}</ul>
+      ${refNote}
+      <div class="actions">
+        ${can ? '<button class="act" id="redo">다시 찍기</button>' : (c.rerecorded || c.rerecord_requested) ? '' : `<button class="act" id="markBtn">${c.marked ? '지울 목록에서 빼기' : '나중에 지울 목록에 넣기'}</button>`}
+        <span class="note">${esc(why)}</span>
+      </div>
+      <details><summary>측정값 보기</summary><pre>${esc(JSON.stringify(c.metrics, null, 2))}</pre></details>`
+    const mb = $('markBtn')
+    if (mb) mb.onclick = () => cmd('mark', { episode: c.episode })
+    const b = $('redo')
+    if (b && can) b.onclick = async () => {
+      if (busy) return
+      busy = true; b.disabled = true
+      try { await fetch(`/api/plugins/${name}/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'rerecord', args: {} }) }) }
+      finally { busy = false }
+    }
+  }
+
+  const cmd = (n, args) => fetch(`/api/plugins/${name}/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: n, args: args || {} }) })
+
+  // 나중에 지울 목록 — 녹화가 끝나면 고른 데이터셋에서 이 에피소드들을 뺀 새 사본을 만든다(원본은 그대로)
+  let delKey = ''
+  function renderDel(kv) {
+    const el = $('del'), marked = kv.marked || [], m = kv.summary, cl = kv.clean
+    if (!marked.length && !cl) { el.style.display = 'none'; delKey = ''; return }
+    const key = JSON.stringify([marked, !!m, cl, m && m.datasets]); if (key === delKey) return; delKey = key
+    el.style.display = 'block'
+    el.innerHTML = `<div style="font-weight:600;margin-bottom:6px">나중에 지울 에피소드 ${esc(marked.length)}개</div>
+      <div>${marked.map((x) => `<span class="chip">${esc(epNo(x.episode))}번째 · ${esc(x.verdict)} <button class="hbtn" data-ep="${esc(x.episode)}">빼기</button></span>`).join('')}</div>
+      ${m ? `<div class="row" style="margin-top:10px"><span>녹화한 데이터셋</span>
+          <select id="delDs">${(m.datasets || []).map((d) => `<option>${esc(d)}</option>`).join('')}</select>
+          <button class="act" id="delGo" ${marked.length ? '' : 'disabled'}>이 에피소드들을 뺀 사본 만들기</button></div>
+        <div class="note">맨 위가 가장 최근에 바뀐 데이터셋입니다. 이번 녹화의 에피소드 길이와 맞는지 확인한 뒤에만 만들고, 원본은 바꾸지 않습니다(새 이름 _clean).</div>`
+      : '<div class="note" style="margin-top:6px">녹화가 끝나면 여기서 이 에피소드들을 뺀 사본을 만들 수 있습니다. 리셋 동안 서두를 필요가 없습니다.</div>'}
+      ${cl ? `<div class="${cl.ok === false ? 'warn' : 'ok'}" style="margin-top:8px">${esc(cl.text)}</div>` : ''}`
+    el.querySelectorAll('button[data-ep]').forEach((b) => b.onclick = () => cmd('mark', { episode: +b.dataset.ep }))
+    const g = $('delGo'); if (g) g.onclick = () => { g.disabled = true; cmd('clean', { dataset: $('delDs').value }) }
+  }
+
+  // 작은 창 — 수집 화면 칸과 같은 내용·모양. 데이터는 플러그인이 수집 화면용으로 올리는 page_card 그대로
+  let pcKey = ''
+  function renderPc(kv, on) {
+    const compact = document.body.classList.contains('compact')
+    const c = kv.page_card, el = $('pc')
+    const key = JSON.stringify([compact, c, on, (kv.marked || []).length, !!kv.summary, kv.card && kv.card.can_rerecord]); if (key === pcKey) return; pcKey = key
+    const tools = `<div class="tools"><button id="pcAl">알림 켜기</button><button id="pcSnd">소리</button><button id="pcFull">전체 화면</button><button id="pcStop" style="background:#dc2626;color:#fff;font-weight:700">E-STOP</button></div>`
+    if (!on) { el.innerHTML = `<div class="pc info"><div class="hd"><h3>녹화 점검</h3></div><div class="wait">점검이 꺼져 있습니다 — 통합 › 플러그인 › 녹화 점검에서 시작하세요</div></div>`; return }
+    if (!c) { el.innerHTML = `<div class="pc info"><div class="hd"><h3>녹화 점검</h3><span class="sub">대기</span></div><div class="wait">에피소드가 끝나면 여기에 판정이 뜹니다</div>${tools}</div>`; bindTools(); return }
+    const lv = c.level || 'info'
+    // 따로 띄운 창이라 "아래 [← 재녹화]" 안내 대신 같은 일을 하는 버튼을 직접 둔다(수집 화면 칸에는 Studio 버튼이 바로 아래 있다)
+    const canRe = !!(kv.card && kv.card.can_rerecord)
+    const lines = (c.lines || []).filter((l) => !l.includes('[← 재녹화]'))
+    const acts = canRe ? [{ command: 'rerecord', label: '이 에피소드 다시 찍기 (리셋 동안만)', enabled: true }] : (c.actions || [])
+    el.innerHTML = `<div class="pc ${lv}">
+      <div class="hd"><h3>${esc(c.title || '녹화 점검')}</h3>${c.subtitle ? `<span class="sub">${esc(c.subtitle)}</span>` : ''}</div>
+      <div><span class="pill ${lv}">${esc(c.headline)}</span></div>
+      ${lines.length ? `<ul>${lines.map((l) => `<li><i class="${lv}"></i><span>${esc(l)}</span></li>`).join('')}</ul>` : ''}
+      ${c.note ? `<p class="nt">${esc(c.note)}</p>` : ''}
+      ${!compact && kv.card ? (kv.card.findings || []).filter((f) => f.why && f.level !== '사용 가능').map((f) => `<p class="nt">왜 문제인가 — ${esc(f.why)}</p>`).join('') : ''}
+      ${acts.filter((a) => a.enabled).map((a) => `<button class="go" data-cmd="${esc(a.command)}">${esc(a.label)}</button>`).join('')}
+      ${kv.summary && (kv.marked || []).length ? `<p class="nt">녹화가 끝났습니다 — 지울 에피소드 ${esc(kv.marked.length)}개는 [전체 화면]에서 정리하세요</p>` : ''}
+      ${tools}
+      ${!compact && kv.card ? `<details><summary class="nt">측정값 보기</summary><pre>${esc(JSON.stringify(kv.card.metrics, null, 2))}</pre></details>` : ''}</div>`
+    el.querySelectorAll('button.go').forEach((b) => b.onclick = () => { b.disabled = true; cmd(b.dataset.cmd, {}) })
+    bindTools()
+  }
+  function bindTools() {
+    const a = $('pcAl'), sn = $('pcSnd'), f = $('pcFull')
+    if (a) a.onclick = () => $('notif') && $('notif').click()
+    if (sn) sn.onclick = () => { $('sound').click(); sn.textContent = $('sound').textContent }
+    const es = $('pcStop'); if (es) es.onclick = () => $('estop').click()
+    if (f) f.onclick = () => window.open(location.pathname, '_blank')
+  }
+
+  let sumKey = ''
+  function renderSummary(m) {
+    const el = $('sum')
+    if (!m) { el.style.display = 'none'; sumKey = ''; return }
+    const key = JSON.stringify(m); if (key === sumKey) return; sumKey = key
+    const v = m.verdicts || {}
+    el.style.display = 'block'
+    el.innerHTML = `<div style="font-weight:600;margin-bottom:6px">이번 녹화 요약</div>
+      <div>저장된 에피소드 ${esc(m.n)}개 — 사용 가능 <b>${esc(v['사용 가능'] || 0)}</b> · 트리밍 대상 <b>${esc(v['트리밍 대상'] || 0)}</b> · 검토 필요 <b>${esc(v['검토 필요'] || 0)}</b> · 재녹화 필요 <b>${esc(v['재녹화 필요'] || 0)}</b>${m.rerecorded ? ` · 다시 찍음 ${esc(m.rerecorded)}번` : ''}</div>
+      ${m.top ? `<div style="margin-top:6px">가장 잦은 문제: <b>${esc(((window._crit || []).find((r) => r.code === m.top) || {}).item || m.top)}</b> (${esc(m.top_n)}번)</div>` : ''}
+      <div class="note" style="margin-top:6px">${esc(m.advice)}</div>
+      ${m.habit ? `<div class="note" style="margin-top:4px">${esc(m.habit)}</div>` : ''}
+      ${(m.review || []).length ? `<div style="margin-top:10px;font-weight:600">다시 보니 평소와 달랐던 에피소드</div>
+        <div class="note">녹화 중에는 앞 에피소드만 기준이라 못 잡은 것입니다(처음이 서툴렀거나 점점 손에 익은 경우). 이번 녹화 전체와 비교했습니다. 빼고 싶으면 아래 기록에서 지울 목록에 넣으세요.</div>
+        <ul style="margin:6px 0 0;padding-left:18px">${m.review.map((r) => `<li>${esc(epNo(r.episode))}번째 — ${esc(r.text)}</li>`).join('')}</ul>` : ''}`
+  }
+
+  let critDone = false
+  function renderCriteria(rows, baseNote) {
+    if (critDone || !rows) return
+    critDone = true; window._crit = rows
+    $('crit').innerHTML = `<div style="font-weight:600;margin-bottom:8px">점검 기준 (지금 설정)</div>
+      <table><thead><tr><th>항목</th><th>무엇을 재나</th><th>기준</th><th>판정</th><th>근거</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${esc(r.item)}</td><td>${esc(r.measures)}<br><small class="note">왜: ${esc(r.why)}</small></td><td>${esc(r.threshold)}</td><td>${esc(r.level)}</td><td>${esc(r.basis)}<br><small class="note">${esc(r.source)}</small></td></tr>`).join('')}
+      </tbody></table>${baseNote ? `<div class="note" style="margin-top:8px"><b>비교 기준:</b> ${esc(baseNote)}</div>` : ''}<div class="note" style="margin-top:8px">기준값은 플러그인 페이지의 설정 탭에서 바꿀 수 있습니다. 판정은 권장일 뿐이고, 지울지는 사람이 정합니다. 트리밍 대상은 다시 찍지 않아도 됩니다(정지 구간만 잘라 내면 됨).</div>`
+  }
+
+  async function tick(pushed) {
+    try {
+      const d = pushed !== undefined ? pushed : await (await fetch(`/api/plugins/${name}`)).json()
+      if (!d) throw new Error('no data')
+      const kv = d.kv || {}
+      const on = d.state === 'running'
+      $('run').textContent = on ? `점검 켜짐 · 팔: ${kv.arms || '자동'}` : '점검 꺼짐 — 통합 › 플러그인 › 녹화 점검에서 시작하세요'
+      const rp = kv.rec_phase || 'idle'
+      $('rec').innerHTML = `<span>녹화: <b>${esc(PHASE[rp] || rp)}</b></span>` +
+        (kv.rec_total ? `<span>에피소드 <b>${esc(epNo(kv.rec_episode))} / ${esc(kv.rec_total)}</b></span>` : '') +
+        (kv.detail ? `<span>${esc(kv.detail)}</span>` : '')
+      renderCriteria(kv.criteria, kv.criteria_note)
+      renderSummary(kv.summary)
+      renderDel(kv)
+      renderPc(kv, on)
+      if (kv.ref_restored) {
+        $('rec').innerHTML += `<span>이전 비교 기준 ${esc(kv.ref_restored)}개를 이어 씁니다 — 다른 작업이면 <button class="hbtn" id="resetRef">기준 초기화</button></span>`
+        $('resetRef').onclick = () => fetch(`/api/plugins/${name}/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'reset_ref', args: {} }) })
+      }
+      renderCard(kv.card, rp)
+      announce(kv.card)
+      const c = kv.counts || {}
+      $('counts').innerHTML = Object.entries(c).map(([k, v]) => `<span>${esc(k)} <b>${esc(v)}</b></span>`).join('')
+      const h = kv.history || []
+      $('hist').innerHTML = h.length ? h.map((r) => `<tr><td>${esc(epNo(r.episode))}</td><td>${esc(r.duration_s != null ? Number(r.duration_s).toFixed(1) + '초' : '')}${r.active_s != null ? ` <small class="note">(동작 ${Number(r.active_s).toFixed(1)}초)</small>` : ''}</td><td>${esc(r.verdict)}${r.marked ? ' <small class="note">· 지울 목록</small>' : ''}</td><td>${esc(r.reason)}</td></tr>`).join('')
+        : '<tr><td colspan="4" class="empty">기록 없음</td></tr>'
+    } catch (e) {
+      $('run').textContent = '게이트웨이 응답 없음'
+    }
+  }
+  $('estop').onclick = () => fetch('/api/estop/trigger', { method: 'POST' })
+  // 상태 읽기는 Web Worker 가 한다 — 녹화 탭을 보는 동안 이 탭은 가려져 있고, 크롬은 가려진 탭의 타이머를
+  // 1초, 오래되면 1분에 한 번까지 늦춘다(시뮬 시험에서 확인). Worker 의 타이머는 늦추지 않는다.
+  let fallback = null
+  try {
+    const src = `setInterval(async () => { try { const r = await fetch(${JSON.stringify(location.origin)} + '/api/plugins/${name}', { credentials: 'same-origin' }); postMessage(await r.json()) } catch (e) { postMessage(null) } }, 500)`
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })))
+    w.onmessage = (e) => tick(e.data)
+    w.onerror = () => { if (!fallback) fallback = setInterval(tick, 500) }
+  } catch { fallback = setInterval(tick, 500) }
+  tick()
+</script>
+</body>
+</html>
