@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>깊이 특징 보기</title>
+<style>
+  :root { --bg:#171717; --panel:#202020; --line:#333; --fg:#e5e5e5; --dim:#a3a3a3; --accent:#38bdf8; --warn:#f59e0b; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); margin: 0; }
+  header { display: flex; gap: 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 1.1rem; margin: 0; }
+  #status { color: var(--dim); font-size: .8rem; }
+  #estop { margin-left: auto; background: #b91c1c; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 700; cursor: pointer; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: .85rem; }
+  .bar label { display: flex; gap: 6px; align-items: center; color: var(--dim); }
+  select, input[type=number] { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
+  input[type=number] { width: 72px; }
+  button.b { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button.b:hover { border-color: var(--accent); }
+  #stats { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .hint { padding: 6px 16px; color: var(--dim); font-size: .8rem; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 10px 16px 24px; }
+  .row-title { grid-column: 1 / -1; font-size: .8rem; color: var(--dim); margin-top: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .cell { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .cap { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; font-size: .78rem; }
+  .cap .sub { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .cell img { display: block; width: 100%; cursor: crosshair; image-rendering: pixelated; }
+  .ph { display: none; padding: 40px 8px; text-align: center; color: var(--dim); font-size: .8rem; }
+  .cell.empty img { display: none; }
+  .cell.empty .ph { display: block; }
+  .warn { color: var(--warn); }
+  @media (max-width: 800px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+</style>
+<body>
+<header>
+  <h1>깊이 특징 보기 (DeFM)</h1>
+  <span id="status">…</span>
+  <button id="estop" onclick="fetch('/api/estop/trigger',{method:'POST'})">E-STOP</button>
+</header>
+
+<div class="bar">
+  <label>모델 <select id="model"></select></label>
+  <label>특징 지점 <select id="tap"></select></label>
+  <label>못 읽은 픽셀 <select id="invalid"></select></label>
+  <label>near <input id="near" type="number" step="10"> far <input id="far" type="number" step="10"> mm
+    <button class="b" onclick="applyRange()">적용</button></label>
+  <label><input id="baseline" type="checkbox"> ImageNet 비교</label>
+  <button class="b" onclick="act('ref_set')">기준 고정</button>
+  <button class="b" onclick="act('ref_clear')">기준 해제</button>
+  <button class="b" onclick="act('snapshot')">스냅샷</button>
+  <span id="stats"></span>
+</div>
+<div class="hint">
+  깊이 쪽 패널을 누르면 DeFM·회색조 유사도, 컬러 쪽을 누르면 컬러 유사도를 그린다 (오른쪽 클릭 = 점 지우기).
+  기준 고정 뒤에는 PCA 색이 기준 프레임의 축으로 고정되고, 카메라·장면을 그대로 둔 채 조명만 바꾸면 "기준 대비"가 어느 쪽이 버티는지 보인다.
+  <span id="snap"></span>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<script>
+const P = __PREFIX__
+const ROWS = [
+  ['입력', [['color', '컬러', '컬러 슬롯을 고르지 않았다'],
+            ['depth', '깊이 (TURBO · 검정 = 못 읽음)', '깊이 프레임 없음'],
+            ['filled', '인코더가 받는 깊이 (메운 뒤)', '깊이 프레임 없음']]],
+  ['특징 PCA (주성분 3개 → RGB)', [['pca_defm', 'DeFM ← 깊이', '처리 대기'],
+            ['pca_gray', 'ImageNet ← 깊이 회색조 (지금 ACT 에 넣으면)', 'ImageNet 비교 꺼짐'],
+            ['pca_rgb', 'ImageNet ← 컬러 (지금 ACT)', '컬러 없음 · 비교 꺼짐']]],
+  ['클릭 유사도 (맵마다 최소~최대로 칠함)', [['sim_defm', 'DeFM', '깊이 쪽 패널을 눌러 점을 고른다'],
+            ['sim_gray', 'ImageNet ← 깊이 회색조', '깊이 쪽 패널을 눌러 점을 고른다'],
+            ['sim_rgb', 'ImageNet ← 컬러', '컬러 쪽 패널을 눌러 점을 고른다']]],
+]
+const STAB = { pca_defm: 'defm', pca_gray: 'gray', pca_rgb: 'rgb' }
+const imgs = {}
+let st = null, seq = -1, filled = false
+
+const grid = document.getElementById('grid')
+for (const [title, cells] of ROWS) {
+  const t = document.createElement('div'); t.className = 'row-title'; t.textContent = title; grid.appendChild(t)
+  for (const [name, cap, ph] of cells) {
+    const c = document.createElement('div'); c.className = 'cell empty'
+    c.innerHTML = `<div class="cap"><span>${cap}</span><span class="sub" id="sub_${name}"></span></div>` +
+                  `<img alt="${cap}"><div class="ph">${ph}</div>`
+    const img = c.querySelector('img')
+    img.onload = () => { img.dataset.busy = ''; c.classList.remove('empty') }
+    img.onerror = () => { img.dataset.busy = ''; c.classList.add('empty') }
+    img.onclick = (e) => click(name, img, e, false)
+    img.oncontextmenu = (e) => { e.preventDefault(); click(name, img, e, true) }
+    imgs[name] = { img, cell: c }
+    grid.appendChild(c)
+  }
+}
+
+function space(name) { return st && st.color_panels.includes(name) ? 'color' : 'depth' }
+async function post(path, body) {
+  const r = await fetch(P + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
+  return r.json()
+}
+function click(name, img, e, clear) {
+  const r = img.getBoundingClientRect()
+  post('/api/click', { space: space(name), x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, clear })
+}
+function act(a) { post('/api/' + a) }
+function applyRange() {
+  post('/api/opts', { near_mm: +document.getElementById('near').value, far_mm: +document.getElementById('far').value })
+}
+for (const id of ['model', 'tap', 'invalid']) {
+  document.getElementById(id).onchange = (e) => post('/api/opts', { [id]: e.target.value })
+}
+document.getElementById('baseline').onchange = (e) => post('/api/opts', { baseline: e.target.checked })
+
+function fillControls() {
+  const fill = (id, items, cur) => {
+    const s = document.getElementById(id)
+    s.innerHTML = items.map(v => `<option${v === cur ? ' selected' : ''}>${v}</option>`).join('')
+  }
+  const o = st.opts
+  fill('model', st.models, o.model); fill('tap', st.taps, o.tap); fill('invalid', st.invalid_modes, o.invalid)
+  document.getElementById('near').value = o.near_mm
+  document.getElementById('far').value = o.far_mm
+  document.getElementById('baseline').checked = o.baseline
+  filled = true
+}
+
+function render() {
+  const s = document.getElementById('status')
+  if (st.phase === 'no_depth') { s.innerHTML = '<span class="warn">깊이 프레임 없음 — 카메라 페이지에서 RealSense Depth 를 연결하세요</span>' }
+  else if (st.phase === 'error') { s.innerHTML = `<span class="warn">처리 실패: ${st.error}</span>` }
+  else if (st.phase === 'loading') { s.innerHTML = `<span class="warn">모델 올리는 중 — ${st.loading} (처음이면 받는다)</span>` }
+  else { s.textContent = `프레임 ${st.seq}` }
+  if (!st.opts) return
+  if (!filled) fillControls()
+  for (const id of ['model', 'tap', 'invalid']) {
+    const el = document.getElementById(id)
+    if (document.activeElement !== el && el.value !== st.opts[id]) el.value = st.opts[id]
+  }
+  const vit = st.opts.model.includes('vit')
+  document.getElementById('tap').disabled = vit
+  document.getElementById('stats').textContent =
+    `DeFM ${st.infer_ms}ms · 못 읽음 ${st.invalid_pct}% · 유효 거리 ${st.depth_range_mm || '-'}mm` +
+    (st.ref.length ? ' · 기준 고정됨' : '')
+  const g = st.grids || {}
+  for (const [panel, k] of Object.entries(STAB)) {
+    const parts = []
+    if (g[k]) parts.push(`${g[k][0]}×${g[k][1]}`)
+    if (st.stability && st.stability[k] !== undefined) parts.push(`기준 대비 ${st.stability[k].toFixed(3)}`)
+    document.getElementById('sub_' + panel).textContent = parts.join(' · ')
+  }
+  document.getElementById('snap').textContent = st.last_snapshot ? `마지막 스냅샷: ${st.last_snapshot}` : ''
+  if (st.seq !== seq) {
+    seq = st.seq
+    for (const [name, { img }] of Object.entries(imgs)) {
+      // 앞 장이 아직 오는 중이면 건너뛴다 — 요청을 쌓지 않는다
+      if (img.dataset.busy) continue
+      img.dataset.busy = '1'
+      img.src = `${P}/img/${name}.jpg?s=${seq}`
+    }
+  }
+}
+
+async function poll() {
+  try {
+    st = await (await fetch(P + '/api/state')).json()
+    render()
+  } catch (e) {
+    document.getElementById('status').innerHTML = '<span class="warn">플러그인 연결 끊김</span>'
+  }
+  setTimeout(poll, 300)
+}
+poll()
+</script>
+</body>
+</html>
