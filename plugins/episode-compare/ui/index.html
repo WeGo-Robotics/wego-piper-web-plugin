@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>정리본 비교</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e6e8ec; --muted:#9aa1ad; --accent:#3b82f6; --cut:#d64545; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Noto Sans KR",sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:1.05rem; margin:0; }
+  select, button { background:#232733; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 12px; font-size:.9rem; cursor:pointer; }
+  button.on { border-color:var(--accent); background:#1c2a44; }
+  button.cut { border-color:var(--cut); }
+  main { padding:12px 14px; display:grid; gap:12px; max-width:1500px; margin:0 auto; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .col h3 { margin:0 0 6px; font-size:.95rem; }
+  .vids { display:grid; grid-template-columns:2fr 1fr 1fr; gap:6px; }
+  video { width:100%; background:#000; border-radius:6px; display:block; }
+  .note { color:var(--muted); font-size:.85rem; }
+  .bar { position:relative; height:22px; cursor:pointer; background:#22262f; border-radius:4px; overflow:hidden; margin-top:6px; }
+  .bar .cut { position:absolute; top:0; bottom:0; background:rgba(214,69,69,.6); }
+  .bar .head { position:absolute; top:0; bottom:0; width:2px; background:#fff; pointer-events:none; }
+  .bar .cut { pointer-events:none; }
+  .tip { color:var(--muted); font-size:.8rem; margin-top:4px; font-variant-numeric:tabular-nums; }
+  #msg { font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>정리본 비교</h1>
+  <span class="note" id="pair"></span>
+  <select id="sort" title="목록 순서"><option value="cut">많이 잘린 순 (먼저 확인할 것)</option><option value="num">에피소드 번호 순</option></select>
+  <select id="pick"></select>
+  <button id="play">▶ 나란히 재생</button>
+  <button class="cut" id="cutLead">잘린 시작 구간만 재생</button>
+  <button class="cut" id="cutTail">잘린 끝 구간만 재생</button>
+  <button class="sp" data-s="1">1배</button><button class="sp on" data-s="2">2배</button><button class="sp" data-s="4">4배</button>
+  <button id="estop" title="긴급 정지" style="margin-left:auto;background:#b91c1c;color:#fff;border:0;font-weight:700">E-STOP</button>
+</header>
+<main>
+  <div class="note">왼쪽 원본, 오른쪽 정리본이 <b>같은 순간에 시작</b>합니다. 정리본은 출발 전 대기가 짧아 팔이 먼저 움직이고, 동작 자체는 똑같습니다.
+    아래 막대의 빨간 부분이 잘려 나간 구간입니다. <b>잘린 구간만 재생</b>으로 그 부분이 정말 가만히 있던 장면인지 확인하세요.</div>
+  <div id="msg"></div>
+  <div class="row">
+    <div class="col"><h3>원본 <span class="note" id="aInfo"></span></h3><div class="vids" id="A"></div><div class="bar" id="barA" title="눌러서 그 시점으로 이동"></div><div class="tip" id="tA">막대를 누르거나 끌어서 원하는 시점을 봅니다</div></div>
+    <div class="col"><h3>정리본 <span class="note" id="bInfo"></span></h3><div class="vids" id="B"></div><div class="bar" id="barB" title="눌러서 그 시점으로 이동"></div><div class="tip" id="tB">막대를 누르거나 끌어서 원하는 시점을 봅니다</div></div>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id)
+  let items = [], it = null, speed = 2, A = [], B = [], stopAt = null
+  document.querySelectorAll('.sp').forEach((b) => b.onclick = () => { speed = +b.dataset.s; document.querySelectorAll('.sp').forEach((x) => x.classList.toggle('on', x === b)); [...A, ...B].forEach((v) => v.playbackRate = speed) })
+  function mk(el, list, key) {
+    el.innerHTML = it.cams.map((c, j) => `<video muted playsinline preload="auto" id="${key}${j}" src="${c[key]}"></video>`).join('')
+    return it.cams.map((_, j) => $(key + j))
+  }
+  let show = function () {
+    it = items[+$('pick').value]
+    A = mk($('A'), it.cams, 'src'); B = mk($('B'), it.cams, 'dst')
+    const c = it.cams[0]
+    A.forEach((v, j) => v.addEventListener('loadedmetadata', () => { v.currentTime = it.cams[j].a0 }))
+    B.forEach((v, j) => v.addEventListener('loadedmetadata', () => { v.currentTime = it.cams[j].b0 }))
+    $('aInfo').textContent = `${it.before_s}초`
+    $('bInfo').textContent = `${it.after_s}초 (시작 전 −${it.lead_cut_s}초, 끝 −${it.tail_cut_s}초)`
+    const dur = c.a1 - c.a0, l = it.lead_cut_s / dur * 100, t = it.tail_cut_s / dur * 100
+    $('barA').innerHTML = `<div class="cut" style="left:0;width:${l}%"></div><div class="cut" style="right:0;width:${t}%"></div><div class="head" id="hA"></div>`
+    $('barB').innerHTML = `<div class="head" id="hB"></div>`
+    $('msg').textContent = it.skipped ? `이 에피소드는 자르지 않았습니다: ${it.skipped}` : ''
+    A[0].addEventListener('timeupdate', () => {
+      const x = (A[0].currentTime - c.a0) / dur * 100; $('hA').style.left = `${Math.max(0, Math.min(100, x))}%`
+      if (stopAt !== null && A[0].currentTime >= stopAt) { [...A, ...B].forEach((v) => v.pause()); stopAt = null }
+      if (A[0].currentTime >= c.a1) A.forEach((v) => v.pause())
+      A.slice(1).forEach((v, j) => { const want = it.cams[j + 1].a0 + (A[0].currentTime - c.a0); if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want })
+    })
+    B[0].addEventListener('timeupdate', () => {
+      const bd = c.b1 - c.b0, x = (B[0].currentTime - c.b0) / bd * 100; $('hB').style.left = `${Math.max(0, Math.min(100, x))}%`
+      if (B[0].currentTime >= c.b1) B.forEach((v) => v.pause())
+      B.slice(1).forEach((v, j) => { const want = it.cams[j + 1].b0 + (B[0].currentTime - c.b0); if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want })
+    })
+  }
+  ;function playFrom(aStart, aStop, withB) {
+    stopAt = aStop
+    A.forEach((v, j) => { v.playbackRate = speed; v.currentTime = it.cams[j].a0 + aStart })
+    B.forEach((v, j) => { v.playbackRate = speed; v.currentTime = it.cams[j].b0; if (!withB) v.pause() })
+    A.forEach((v) => v.play().catch(() => {}))
+    if (withB) B.forEach((v) => v.play().catch(() => {}))
+  }
+  $('play').onclick = () => playFrom(0, null, true)
+  $('cutLead').onclick = () => { $('msg').textContent = `원본 0~${it.lead_cut_s}초: 잘려 나간 시작 구간 (정리본에서는 빠짐)`; playFrom(0, it.cams[0].a0 + it.lead_cut_s, false) }
+  $('cutTail').onclick = () => { const s = it.before_s - it.tail_cut_s; $('msg').textContent = `원본 ${s.toFixed(1)}~${it.before_s}초: 잘려 나간 끝 구간 (정리본에서는 빠짐)`; playFrom(s, it.cams[0].a1, false) }
+  // 막대 누르기·끌기 → 그 시점으로 이동하고 멈춘다 (원본 막대의 빨간 부분 = 잘려 나간 구간)
+  function seekBar(barId, vids, k0, k1, tipId, isA) {
+    const bar = $(barId)
+    const go = (e) => {
+      const r = bar.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+      stopAt = null
+      vids.forEach((v, j) => { v.pause(); v.currentTime = it.cams[j][k0] + f * (it.cams[j][k1] - it.cams[j][k0]) })
+      const t = f * (it.cams[0][k1] - it.cams[0][k0])
+      const inCut = isA && (t < it.lead_cut_s || t > it.before_s - it.tail_cut_s)
+      $(tipId).textContent = `${t.toFixed(1)}초${isA ? (inCut ? ' — 잘려 나간 구간(정리본에 없음)' : ' — 정리본에 남은 구간') : ''}`
+      const h = bar.querySelector('.head'); if (h) h.style.left = `${f * 100}%`
+    }
+    let down = false
+    bar.onpointerdown = (e) => { down = true; bar.setPointerCapture(e.pointerId); go(e) }
+    bar.onpointermove = (e) => { if (down) go(e) }
+    bar.onpointerup = () => { down = false }
+  }
+  const _show = show
+  show = function () { _show(); seekBar('barA', A, 'a0', 'a1', 'tA', true); seekBar('barB', B, 'b0', 'b1', 'tB', false) }
+  $('pick').onchange = show
+  // 목록 — 많이 잘린 순(시작 전 + 끝난 뒤 잘린 초의 합, 큰 것부터)이 기본: 많이 잘릴수록 이상하게 잘렸을 위험이 크다
+  function fill() {
+    const keep = $('pick').value
+    const byCut = $('sort').value === 'cut'
+    const order = items.map((x, i) => i).sort((i, j) => byCut
+      ? (items[j].lead_cut_s + items[j].tail_cut_s) - (items[i].lead_cut_s + items[i].tail_cut_s)
+      : items[i].episode - items[j].episode)
+    $('pick').innerHTML = order.map((i) => `<option value="${i}">에피소드 ${items[i].episode + 1} — 잘림 합계 ${(items[i].lead_cut_s + items[i].tail_cut_s).toFixed(1)}초 (시작 −${items[i].lead_cut_s}초, 끝 −${items[i].tail_cut_s}초)${items[i].skipped ? ' (안 자름)' : ''}</option>`).join('')
+    if (keep !== '') $('pick').value = keep
+  }
+  $('sort').onchange = fill
+  // ⚠ alert·confirm 금지 — heartbeat 가 멈춰 녹화·추론이 강제 종료된다 (플러그인 가이드 §7)
+  const pname = location.pathname.split('/')[2] || 'episode-compare'
+  $('estop').onclick = () => fetch('/api/estop/trigger', { method: 'POST' })
+  ;(async () => {
+    const d = await (await fetch(`/api/plugins/${pname}`)).json()
+    const kv = d.kv || {}
+    if (!kv.items) { $('msg').textContent = d.state === 'running' ? (kv.detail || '준비 중') : '꺼짐 — 통합 › 플러그인 › 정리본 비교에서 정리본을 고르고 시작하세요'; return }
+    items = kv.items
+    $('pair').textContent = `${kv.source} ↔ ${kv.trimmed}`
+    fill()
+    show()
+  })()
+</script>
+</body>
+</html>

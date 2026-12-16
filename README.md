@@ -20,6 +20,7 @@ It never modifies the platform source.
 | Plugin | What it does |
 |---|---|
 | [defm-probe](plugins/defm-probe/) | Feeds RealSense depth into DeFM, a depth-pretrained encoder, and shows feature PCA and click similarity side by side with ImageNet ResNet18 (depth grayscale and color). A sanity check before putting depth into a policy. |
+| [episode-compare](plugins/episode-compare/) | Plays an episode-trim copy side by side with its original to check what was cut. |
 
 The latest version of each plugin is the highest-numbered zip in [`release/`](release/).
 
