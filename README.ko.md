@@ -20,6 +20,7 @@
 | 플러그인 | 하는 일 |
 |---|---|
 | [defm-probe](plugins/defm-probe/) | RealSense depth 를 깊이 전용 사전학습 인코더(DeFM)에 넣어 특징 PCA·클릭 유사도를 ImageNet ResNet18(depth 회색조·컬러)과 나란히 보여 준다. 정책에 depth 를 넣기 전 새니티 체크 |
+| [episode-trim](plugins/episode-trim/) | 데이터셋의 에피소드마다 시작 전·끝난 뒤 정지 구간을 잘라 낸 새 사본을 만든다. 원본은 그대로 둔다 |
 
 플러그인마다 최신 버전은 [`release/`](release/) 에서 번호가 가장 큰 zip 이다.
 
