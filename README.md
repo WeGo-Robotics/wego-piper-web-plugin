@@ -1,5 +1,7 @@
 # wego-piper-web-plugin
 
+**English** | [한국어](README.ko.md)
+
 Official plugins for [PIPER Studio](https://github.com/WeGo-Robotics/wego-piper-web),
 the web interface for LeRobot-based PIPER robot arms.
 
@@ -133,6 +135,7 @@ in wego-piper-web.
 - One plugin per pull request. A pull request changes only `plugins/<plugin-name>/` and its zip in `release/`.
 - Every merge to `master` that changes a plugin comes with a version bump and a new zip.
 - Never replace or delete a published zip. Fix it with a new version.
+- When you change the README, update both `README.md` (English) and `README.ko.md` (Korean).
 
 ## License
 
