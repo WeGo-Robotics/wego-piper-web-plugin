@@ -3,9 +3,10 @@
 Official plugins for [PIPER Studio](https://github.com/WeGo-Robotics/wego-piper-web),
 the web interface for LeRobot-based PIPER robot arms.
 
-Each top-level folder is one self-contained plugin. You install it from the **Plugins** page
-in PIPER Studio. A plugin uses only the public plugin SDK (`piper_plugin`) and the permission
-scopes it declares. It never modifies the platform source.
+Each plugin lives in its own folder under `plugins/`, which is that plugin's project root.
+Release zips go in `release/`, and you install them from the **Plugins** page in PIPER Studio.
+A plugin uses only the public plugin SDK (`piper_plugin`) and the permission scopes it declares.
+It never modifies the platform source.
 
 > **Status:** this repository is new. Plugins are being moved here from the
 > [`plugins/`](https://github.com/WeGo-Robotics/wego-piper-web/tree/master/plugins) folder of
@@ -14,39 +15,76 @@ scopes it declares. It never modifies the platform source.
 
 ## Plugins
 
-| Plugin | What it does | Version |
-|---|---|---|
-| _none yet_ | | |
+| Plugin | What it does |
+|---|---|
+| _none yet_ | |
+
+The latest version of each plugin is the highest-numbered zip in [`release/`](release/).
 
 ## Layout
 
 ```
-<plugin-name>/
-  plugin.yaml        name, version, config fields, camera/arm slots, permissions, resources
-  main.py            entry point
-  requirements.txt   optional, for `python: venv` plugins (never list the SDK itself)
-  ui/                optional, the plugin's own page ("Open UI" in Studio)
+plugins/
+  <plugin-name>/         one plugin = one project root
+    plugin.yaml          name, version, config fields, camera/arm slots, permissions, resources
+    main.py              entry point
+    requirements.txt     optional, for `python: venv` plugins (never list the SDK itself)
+    ui/                  optional, the plugin's own page ("Open UI" in Studio)
+    README.md            optional, notes for this plugin
+    tests/               optional
+release/
+  <plugin-name>-<version>.zip
+scripts/
+  release.sh             builds a release zip
 ```
 
 - The folder name must match `name` in `plugin.yaml`.
 - Set `requires: { piper: ">=0.5.xx" }` to the oldest PIPER Studio version the plugin works with.
   Studio refuses to install or start a plugin outside that range.
+- Every committed file in the plugin folder goes into the zip. To keep a folder out (for example
+  `tests/`), add `tests/ export-ignore` to `plugins/<plugin-name>/.gitattributes`.
+
+## Workflow
+
+Each developer works on one branch per plugin, named `plugin/<plugin-name>`.
+
+```bash
+git switch master && git pull
+git switch -c plugin/<plugin-name>      # first time; later: git switch plugin/<plugin-name> && git merge master
+```
+
+1. Develop in `plugins/<plugin-name>/` only.
+2. Bump `version` in `plugin.yaml` and commit.
+3. Build the release zip and commit it:
+
+   ```bash
+   scripts/release.sh <plugin-name>      # -> release/<plugin-name>-<version>.zip
+   git add release/<plugin-name>-<version>.zip
+   git commit -m "Release <plugin-name> <version>"
+   ```
+
+4. Open a pull request to `master` and merge it.
+
+`scripts/release.sh` builds the zip from the committed tree, not the working folder. It refuses when:
+
+- the plugin folder has uncommitted changes,
+- the folder name and the `name` in `plugin.yaml` differ,
+- a zip for that version already exists (bump the version),
+- `piper-plugin check` fails (the check is skipped with a warning if `piper-plugin` is not installed).
+
+Old zips stay in `release/` so you can roll a robot back to an earlier version.
 
 ## Install on a robot
 
-**From Studio:** go to **Plugins**, then use **Upload zip**.
-
-Build the zip from this repository:
-
-```bash
-git archive --prefix=<plugin-name>/ -o <plugin-name>.zip HEAD:<plugin-name>
-```
+**From Studio:** download the zip from `release/`, go to **Plugins**, then use **Upload zip**.
 
 **From a terminal:**
 
 ```bash
 ROBOT=http://<robot-address>   # no port for Docker installs (80); :8000 for source installs
-curl -X POST "$ROBOT/api/plugins/install/zip?replace=true" --data-binary @<plugin-name>.zip
+ZIP=<plugin-name>-<version>.zip
+curl -LO "https://github.com/WeGo-Robotics/wego-piper-web-plugin/raw/master/release/$ZIP"
+curl -X POST "$ROBOT/api/plugins/install/zip?replace=true" --data-binary @"$ZIP"
 ```
 
 If login is enabled on the robot, get a session cookie first with `POST /api/auth/login` and pass it with `-b`.
@@ -64,8 +102,8 @@ python3 -m venv ~/.venvs/piper-plugin-dev && source ~/.venvs/piper-plugin-dev/bi
 pip install --no-compile ~/piper-src/bus ~/piper-src/shm ~/piper-src/plugin   # plugin-sdk after v0.5.28
 pip install opencv-python-headless
 
-piper-plugin check --json <plugin-name>
-piper-plugin run <plugin-name> --camera watch=<stream> --api http://<robot-address> --dry-run
+piper-plugin check --json plugins/<plugin-name>
+piper-plugin run plugins/<plugin-name> --camera watch=<stream> --api http://<robot-address> --dry-run
 ```
 
 The full walkthrough is the
@@ -92,8 +130,9 @@ in wego-piper-web.
 
 ## Contributing
 
-One plugin per pull request. A pull request changes only that plugin's folder.
-Bump `version` in `plugin.yaml` whenever the plugin changes.
+- One plugin per pull request. A pull request changes only `plugins/<plugin-name>/` and its zip in `release/`.
+- Every merge to `master` that changes a plugin comes with a version bump and a new zip.
+- Never replace or delete a published zip. Fix it with a new version.
 
 ## License
 
