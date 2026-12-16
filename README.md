@@ -94,3 +94,7 @@ in wego-piper-web.
 
 One plugin per pull request. A pull request changes only that plugin's folder.
 Bump `version` in `plugin.yaml` whenever the plugin changes.
+
+## License
+
+[Apache License 2.0](LICENSE), the same as wego-piper-web.
