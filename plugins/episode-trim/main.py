@@ -169,7 +169,7 @@ class Main(Plugin):
             d.update(episode=ep, moving=pl.moving, cams=self.videos.get(ep, []))
             eps.append(d)
         nrev, nman = len(summary["review"]), len(summary["manual"])
-        self.state(phase="미리보기 끝", preview={"summary": summary, "episodes": eps},
+        self.state(phase="미리보기 끝", preview={"summary": summary, "episodes": eps}, result=self.result, target=self.dst_id,
                    detail=f"프레임 {summary['frames_before']} → {summary['frames_after']} (−{summary['removed_pct']}%). "
                           f"확인 권장 {nrev}개" + (f", 직접 조정 {nman}개" if nman else "") +
                           f". 확인했으면 [정리본 만들기] — 새 이름: {self.dst_id}")
@@ -210,8 +210,7 @@ class Main(Plugin):
             self.state(detail=f"Studio 에서 데이터셋을 읽지 못했습니다: {e}"[:300])
             return
         if self.result and name in ("set_manual", "clear_manual", "build"):
-            self.result = None
-        self.state(result=self.result, target=self.dst_id)
+            self.result = None                       # 화면에는 새 미리보기·만들기 상태와 한 번에 보낸다(따로 보내면 옛 범위가 잠깐 보인다)
         if name == "set_manual":
             ep, first, last = int(args["episode"]), int(args["first"]), int(args["last"])
             pl = self.plans.get(ep)
@@ -227,6 +226,7 @@ class Main(Plugin):
             self.save_manual()
             self.preview()
         elif name == "build":
+            self.state(result=None, target=self.dst_id)
             self.worker = threading.Thread(target=self.run_build, name="trim-build", daemon=True)
             self.worker.start()
 
