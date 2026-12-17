@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 TRIM_SUFFIX = "_trim"
 
 
@@ -53,8 +55,8 @@ def build_items(src_id: str, dst_id: str, src: dict, dst: dict) -> list[dict]:
             row = []
             for c in cams:
                 row.append({"name": c.split(".")[-1],
-                            "src": f"/api/datasets/{src_id}/videos/{c}/{int(a[f'videos/{c}/chunk_index'])}/{int(a[f'videos/{c}/file_index'])}",
-                            "dst": f"/api/datasets/{dst_id}/videos/{c}/{int(b[f'videos/{c}/chunk_index'])}/{int(b[f'videos/{c}/file_index'])}",
+                            "src": f"/api/datasets/{quote(src_id, safe='/')}/videos/{c}/{int(a[f'videos/{c}/chunk_index'])}/{int(a[f'videos/{c}/file_index'])}",
+                            "dst": f"/api/datasets/{quote(dst_id, safe='/')}/videos/{c}/{int(b[f'videos/{c}/chunk_index'])}/{int(b[f'videos/{c}/file_index'])}",
                             "a0": float(a[f"videos/{c}/from_timestamp"]), "a1": float(a[f"videos/{c}/to_timestamp"]),
                             "b0": float(b[f"videos/{c}/from_timestamp"]), "b1": float(b[f"videos/{c}/to_timestamp"])})
             n_src, n_dst = int(a["length"]), int(b["length"])
