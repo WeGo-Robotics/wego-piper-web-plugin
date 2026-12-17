@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from piper_plugin import Plugin  # noqa: E402
+from piper_plugin import Plugin, PluginStop  # noqa: E402
 from dataset_api import image_cams, state_action, video_refs  # noqa: E402
 from trim_core import TrimParams, analyze, trim_ranges  # noqa: E402
 
@@ -45,6 +45,7 @@ class Main(Plugin):
         self.suffix = str(self.config.get("suffix") or "_trim").strip() or "_trim"
         self.worker: threading.Thread | None = None
         self.plans: dict = {}
+        self.result: dict | None = None
         self.select(str(self.config.get("source") or "").strip())
 
     # ── Studio API ──
@@ -87,13 +88,14 @@ class Main(Plugin):
         self.manual = self.load_manual() if src_id else {}
         self.videos = {}
         self.dst_id = ""
+        self.result = None
         self.state(source=self.src_id, target="", params=self.params.__dict__, preview=None, result=None)
         if not self.check_source():
             return
-        self.dst_id = name or self.free_name(src_id)
-        self.state(target=self.dst_id, phase="미리보기 중", detail=f"{self.src_id} 를 읽는 중")
-        self.videos = video_refs(self.src_id, self.detail)
         try:
+            self.dst_id = name or self.free_name(src_id)
+            self.state(target=self.dst_id, phase="미리보기 중", detail=f"{self.src_id} 를 읽는 중")
+            self.videos = video_refs(self.src_id, self.detail)
             self.episodes = self.read_episodes(self.detail)
         except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
             self.state(phase="미리보기 실패", detail=str(e)[:300])
@@ -125,7 +127,7 @@ class Main(Plugin):
 
     def check_source(self) -> bool:
         if not self.src_id:
-            self.state(phase="데이터셋을 고르세요", detail="설정 탭에서 정리할 데이터셋을 고른 뒤 다시 시작하세요")
+            self.state(phase="데이터셋을 고르세요", detail="화면 맨 위 목록(또는 설정 탭)에서 정리할 데이터셋을 고르세요")
             return False
         try:
             self.detail = self.dataset(self.src_id)
@@ -181,9 +183,14 @@ class Main(Plugin):
         if not self.plans:
             self.state(detail="미리보기가 없습니다 — 데이터셋을 먼저 불러오세요")
             return
-        if self.state_value("result") and name in ("set_manual", "clear_manual", "build"):
+        if self.result and name in ("set_manual", "clear_manual", "build"):
             # 만든 뒤 다시 고치면 새 이름으로 다시 만든다 — 만든 사본은 그대로 둔다
-            self.dst_id = self.free_name(self.src_id)
+            try:
+                self.dst_id = self.free_name(self.src_id)
+            except RuntimeError as e:
+                self.state(detail=str(e))
+                return
+            self.result = None
             self.state(result=None, target=self.dst_id)
         if name == "set_manual":
             ep, first, last = int(args["episode"]), int(args["first"]), int(args["last"])
@@ -205,16 +212,13 @@ class Main(Plugin):
     def valid_name(self, name: str) -> bool:
         return bool(REPO_ID.fullmatch(name)) and ".." not in name and self.dataset(name) is None
 
-    def state_value(self, key: str):
-        return getattr(self, "_state", {}).get(key)
-
     def note(self) -> str:
         """사본 표식에 남길 규칙·임계값 — Studio 데이터셋 상세 화면에 보인다."""
         p = self.params
         text = (f"episode-trim: 시작 전·끝난 뒤 정지만 자름 — 정지 = 상태·명령 모두 {p.still_speed}눈금/초 미만, "
                 f"움직임 {p.min_move_s}초 이상, 출발 직전·멈춘 직후 {p.keep_s}초 남김")
         if self.manual:
-            text += f". 사람이 범위를 바꾼 에피소드: {', '.join(str(e) for e in sorted(self.manual))}"
+            text += f". 사람이 범위를 바꾼 에피소드(데이터셋 번호, 0부터): {', '.join(str(e) for e in sorted(self.manual))}"
         return text[:2000]
 
     def run_build(self):
@@ -229,16 +233,19 @@ class Main(Plugin):
             r = self.api.post(f"{ds_path(self.src_id)}/trim", timeout_s=60,
                               json={"ranges": ranges, "note": self.note(), "new_repo_id": self.dst_id})
             if not r.ok:
-                why = r.detail or str(r.status)
-                if r.status == 409 and self.dst_id not in why:      # 이름 문제가 아니면 녹화·추론·다른 편집과 겹친 것
-                    why = "녹화나 다른 데이터셋 편집이 도는 중입니다 — 끝난 뒤 다시 누르세요"
+                why = r.detail or str(r.status)      # 409 는 녹화·추론·다른 편집과 겹쳤거나 이름이 이미 있을 때 — Studio 가 이유를 준다
                 self.state(phase="만들지 못함", detail=f"만들지 못했습니다: {why}")
                 self.log.warning("자르기 요청 거절: %s %s", r.status, r.detail)
                 return
             self.state(phase="만드는 중", detail=f"{self.dst_id} 만드는 중 (에피소드 {len(ranges)}개 자름) — Studio 가 만들고 검증합니다")
             self.log.info("자르기 요청: %s → %s, 에피소드 %d개", self.src_id, self.dst_id, len(ranges))
-            log = self.wait_edit()
-            if log is None:
+            done = self.wait_edit()
+            if done is None:
+                return
+            state, log = done
+            if state == "error":
+                self.state(phase="실패", detail=f"{self.dst_id} 를 만들지 못했습니다 — " + (" / ".join(log[-2:]) or "편집 로그 없음"))
+                self.log.warning("자르기 실패: %s", log)
                 return
             out = self.dataset(self.dst_id)
             if out is None:
@@ -252,26 +259,27 @@ class Main(Plugin):
             text = (f"프레임 {got}개, 범위 {len(ranges)}개 모두 요청과 같음" if ok else
                     f"요청과 다름 — 프레임 {got}개(기대 {expect}개)" + (f", 범위가 다른 에피소드 {wrong[:5]}" if wrong else ""))
             seconds = round(time.time() - t0, 1)
-            self.state(phase="끝" if ok else "확인 필요",
-                       result={"target": self.dst_id, "seconds": seconds, "verify": {"ok": ok, "text": text},
-                               "manual": sorted(self.manual)},
+            self.result = {"target": self.dst_id, "seconds": seconds, "verify": {"ok": ok, "text": text},
+                           "manual": sorted(self.manual)}
+            self.state(phase="끝" if ok else "확인 필요", result=self.result,
                        detail=f"{self.dst_id} 를 만들었습니다 ({seconds}초). 확인: {text}. 학습 화면의 데이터셋 목록에 보입니다")
             self.log.info("만들기 끝: %s, %s, 직접 조정 %s", self.dst_id, text, sorted(self.manual))
+        except PluginStop:
+            return                                   # 플러그인을 끄는 중 — 자르기는 Studio 에서 계속 돈다
         except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
             self.state(phase="실패", detail=str(e)[:300])
             self.log.error("만들기 실패: %s", traceback.format_exc())
 
-    def wait_edit(self) -> list[str] | None:
-        """편집 유닛이 끝날 때까지 기다린다 → 마지막 로그 줄. 플러그인을 끄거나 오래 걸리면 None(편집은 Studio 에서 계속 돈다)."""
+    def wait_edit(self) -> tuple[str, list[str]] | None:
+        """편집 유닛이 끝날 때까지 기다린다 → (상태, 마지막 로그 줄). 상태 "error" 는 실패.
+        오래 걸리면 None(자르기는 Studio 에서 계속 돈다). 플러그인을 끄면 self.sleep 이 PluginStop 을 던진다."""
         deadline = time.monotonic() + BUILD_WAIT_S
         while time.monotonic() < deadline:
-            if self.stopping:
-                return None
             r = self.api.get("/api/datasets/edit-status", timeout_s=10)
             st = r.json() if r.ok else None
             if isinstance(st, dict) and not st.get("running"):
-                return [str(x) for x in st.get("log") or []]
-            time.sleep(POLL_S)
+                return str(st.get("state") or ""), [str(x) for x in st.get("log") or []]
+            self.sleep(POLL_S)
         self.state(phase="확인 필요", detail="만들기가 오래 걸립니다 — Studio 데이터셋 화면에서 확인하세요")
         return None
 
