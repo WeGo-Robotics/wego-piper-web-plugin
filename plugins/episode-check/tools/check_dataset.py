@@ -5,7 +5,7 @@
 "사용 가능"·"트리밍 대상"인 에피소드의 측정값을 비교 기준(ref)에 쌓는다.
 
     (SDK 개발 환경에서) pip install pandas pyarrow
-    python tools/check_dataset.py <데이터셋 폴더>... [--csv 결과.csv] [--config '{"lead_check_s": 1.5}']
+    python tools/check_dataset.py <데이터셋 폴더>... [--csv 결과.csv] [--config '{"lead_note_s": 1.5}']
 
 데이터셋은 읽기만 한다. `observation.state` 의 이름(`left_joint1.pos` …, 한 팔이면 `joint1.pos` …)으로
 팔을 나눈다. 목표 좌표(`target.*`) 같은 다른 열은 쓰지 않는다.

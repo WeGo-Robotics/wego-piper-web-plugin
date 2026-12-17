@@ -7,7 +7,7 @@
 입력 값의 눈금은 PIPER Studio 의 정규화 눈금이다: 관절 -100..100, 그리퍼 0(닫힘)..100(열림).
 플러그인 SDK 의 `ArmState.joints` 와 데이터셋 `observation.state` 가 같은 눈금이다.
 
-판정 규칙과 근거는 README.md 「판정」 표에 있다. 기준값은 config 로 바꿀 수 있고, 기본값은
+판정 규칙과 근거는 DESIGN.md 「판정 기준」 표에 있다. 기준값은 config 로 바꿀 수 있고, 기본값은
 사내 데이터셋 검증으로 맞춘다(DESIGN.md 「검증」).
 """
 
@@ -36,8 +36,8 @@ class Limits:
     lead_note_s: float = 1.5       # 시작 전 정지가 이보다 길면 트리밍 대상 (정상 데이터셋 90번째 백분위 1.1~1.5초, 실측)
     tail_check_s: float = 3.0      # 끝난 뒤 정지가 이보다 길면 트리밍 대상
     pause_s: float = 1.0           # 동작 중 이보다 긴 멈춤을 "중간 멈춤"으로 센다
-    pause_check_n: int = 2         # 중간 멈춤이 최소 이만큼은 돼야 검토 필요
-    pause_extra_n: int = 2         # 앞 에피소드들의 보통 횟수보다 이만큼 더 멈추면 검토 필요
+    pause_check_n: int = 2         # 중간 멈춤이 최소 이만큼은 돼야 트리밍 대상
+    pause_extra_n: int = 2         # 앞 에피소드들의 보통 횟수보다 이만큼 더 멈추면 트리밍 대상
     grip_delta: float = 8.0        # 열린 값에서 이만큼 닫혀야 "닫았다"로 본다 (큰 사과는 85→70~74, 실측)
     end_delta: float = 15.0        # 끝 그리퍼 값이 시작 값과 이만큼 다르면 기록(판정에는 안 씀 — 헛경보가 많았다, DESIGN.md 「검증」)
     start_pose_check: float = 20.0 # 시작 관절이 앞 에피소드들의 시작 자세(중앙값)와 이만큼 다르면 검토 필요
@@ -57,7 +57,7 @@ class Limits:
 
 @dataclass
 class Finding:
-    level: str      # GOOD / CHECK / REDO
+    level: str      # GOOD / NOTE / CHECK / REDO
     code: str       # 기계가 읽는 이름 (기록·집계용)
     text: str       # 사람이 읽는 한 줄
 
@@ -220,7 +220,7 @@ def relative_findings(m: dict, ref: list[dict] | None, lim: Limits) -> list[Find
     """앞 에피소드들(ref)과 비교하는 항목. 측정값(m)만 쓴다.
 
     기준은 최근 lim.ref_window 개만 쓴다 — 녹화할수록 손에 익어 동작이 달라지므로, 오래된 서툰 에피소드가
-    기준에 남아 있으면 지금 실력과 안 맞는다(DESIGN.md 「비교 기준」).
+    기준에 남아 있으면 지금 실력과 안 맞는다(DESIGN.md 「판정 기준」).
     """
     out: list[Finding] = []
     ref = [r for r in (ref or []) if r.get("active_s")][-lim.ref_window:]

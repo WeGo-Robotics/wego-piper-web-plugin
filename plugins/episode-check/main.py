@@ -12,9 +12,9 @@
 4. 사람이 [다시 찍기] 를 누르면 `POST /api/recording/rerecord` 를 부른다. LeRobot 은 리셋 시간이 끝난
    **뒤에** 에피소드를 저장하므로, 리셋 시간 안에 누르면 그 에피소드는 저장되지 않고 다시 찍는다
    (lerobot_record.py: reset 루프 → rerecord_episode 면 clear_episode_buffer → 아니면 save_episode).
-5. 녹화가 끝난 뒤 사람이 [지운 사본 만들기] 를 누르면, 지울 목록에 넣은 에피소드를 뺀 **사본**(`<이름>_clean`)을
-   Studio 의 데이터셋 편집으로 만든다. 에피소드 표는 `GET /api/datasets/{id}`(`datasets.read`)로 읽어 이번 녹화와
-   길이가 맞는지 먼저 확인하고, 사본은 `POST /api/datasets/{id}/edit` 의 `delete_episodes` + `new_repo_id`
+5. 녹화가 끝난 뒤 사람이 [이 에피소드들을 뺀 사본 만들기] 를 누르면, 지울 목록에 넣은 에피소드를 뺀 **사본**(`<이름>_clean`)을
+   Studio 의 데이터셋 편집으로 만든다. 에피소드 표는 `GET /api/datasets/{id}`(`datasets.read`)로 읽어 녹화 전후로
+   늘어난 에피소드 수와 길이가 이번 녹화와 맞는지 먼저 확인하고, 사본은 `POST /api/datasets/{id}/edit` 의 `delete_episodes` + `new_repo_id`
    (`datasets.write`)로 만든다. 녹화·다른 편집과 겹치면 Studio 가 막는다(409).
 
 ## 하지 않는 일
@@ -24,8 +24,8 @@
 
 ## 기록
 
-점검 결과는 `<runtime>/episodes.jsonl` 에 한 줄씩 남는다. 다시 찍은 에피소드는 `rerecorded: true` 로
-표시되고 길이·떨림·멈춤 비교 기준에서 빠진다.
+점검 결과는 `<runtime>/episodes.jsonl` 에 한 줄씩 남는다. 다시 찍으면 `rerecorded: true` 줄이 하나 더 붙고,
+그 에피소드는 길이·떨림·멈춤 비교 기준에서 빠진다.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ import threading
 import sys
 import time
 import traceback
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote
 
@@ -47,7 +49,7 @@ from tracker import Tracker  # noqa: E402
 from piper_plugin import Plugin, PluginStop  # noqa: E402
 
 STATUS_EVERY_S = 0.2
-HISTORY_N = 12
+HISTORY_N = 50         # 화면 기록 표에 보이는 이번 녹화의 최근 에피소드 수
 RELATIVE = {"start_pose", "pauses", "too_long", "long", "short", "jitter"}   # 앞 에피소드와 비교하는 항목
 REF_KEEP_S = 6 * 3600      # 비교 기준을 이어 쓰는 시간 — 같은 날 같은 작업을 이어 녹화하는 경우
 REF_MAX = 50               # 비교 기준으로 쓰는 최근 에피소드 수
@@ -73,6 +75,8 @@ def live_arm_ifaces() -> list[str]:
 
 
 CLEAN_TOL_S = 1.5      # 점검이 잰 길이와 데이터셋 길이의 허용 차 (점검은 녹화 상태를 0.2초마다 본다)
+CLEAN_SLOW = 0.8       # 녹화 루프가 목표 fps 보다 느리면 데이터셋 길이(프레임/fps)가 잰 시간보다 짧다 — 이 비율까지 받아들인다
+NO_BEFORE = "녹화를 시작하기 전의 에피소드 수를 모릅니다(점검을 녹화 도중에 켰거나 데이터셋 목록을 못 읽은 경우)"
 CLEAN_WAIT_S = 1800    # 사본 만들기를 기다리는 최대 시간
 CLEAN_POLL_S = 2.0
 
@@ -108,6 +112,11 @@ class Main(Plugin):
         self.history: list[dict] = []
         self.session: list[dict] = []      # 이번 녹화의 판정 (요약용)
         self.summary: dict | None = None
+        self.totals: dict[str, int] | None = None   # 녹화가 없을 때 읽은 데이터셋별 에피소드 수. None 이면 다시 읽는다
+        self.before: dict[str, int] | None = None   # 이번 녹화 전의 totals. 녹화 도중에 켜졌으면 None(모른다)
+        self.idle_seen = False                      # 녹화가 없는 것을 봤다
+        self.rec_from = self.rec_to = 0             # 이번 녹화의 시작·끝 시각(ns)
+        self.next_totals = 0.0
         self.card: dict | None = None
         self.next_status = 0.0
         self.worker: threading.Thread | None = None
@@ -151,6 +160,8 @@ class Main(Plugin):
         if time.time() - float(d.get("saved", 0)) > REF_KEEP_S or not d.get("session"):
             return
         self.session, self.summary = d["session"], d.get("summary")
+        if self.summary and not isinstance(self.summary.get("datasets"), dict):
+            self.summary["datasets"] = None          # 마무리 전에 꺼졌거나 예전 판의 기록 — find_datasets() 가 다시 정한다
         self.history, self.card = d.get("history") or [], d.get("card")
         if self.card:
             self.card["can_rerecord"] = False        # 다시 켠 뒤에는 리셋 시간을 알 수 없다
@@ -182,8 +193,14 @@ class Main(Plugin):
             return
         d = r.json() or {}
         self.total = d.get("total_episodes")
+        first = self.tracker.first
         for ev in self.tracker.update(d):
             self.handle(ev)
+        if first and self.tracker.phase not in ("recording", "resetting") and self.session and self.summary is None:
+            # 점검을 끈 사이에 녹화가 끝났다 — 요약은 내되, 그 사이 더 찍었는지 알 수 없어 사본은 만들지 않는다
+            self.make_summary("점검을 끈 사이에 녹화가 끝나, 이번 녹화의 에피소드를 다 보지 못했습니다")
+            self.publish()
+        self.watch_datasets(d)
         if self.card and self.card.get("can_rerecord") != self.rerecord_open():
             self.card["can_rerecord"] = self.rerecord_open()
             self.publish()
@@ -197,12 +214,14 @@ class Main(Plugin):
 
     def handle(self, ev: tuple):
         kind = ev[0]
-        if kind == "start":
-            if self.summary is not None:      # 요약을 낸 뒤 다시 녹화가 시작됐다 = 새 녹화
-                self.session, self.summary = [], None
-                self.state(summary=None, marked=[], clean=None)
-                self.save_session()
+        if kind == "new":
+            self.reset_session()
+        elif kind == "start":
+            if self.summary is not None:      # 새 녹화 도중에 점검을 켰다 — 이어 쓴 기록은 이미 끝난 지난 녹화의 것이다
+                self.reset_session()
             self.start_episode(ev[1], ev[2])
+        elif kind == "end":
+            self.end_recording(ev[1], ev[2])
         elif kind == "finish":
             self.finish_episode(ev[1], ev[2])
         elif kind == "abort":
@@ -215,6 +234,11 @@ class Main(Plugin):
         elif kind == "saved" and self.card and self.card.get("episode") == ev[1] and not self.card.get("rerecorded"):
             self.card["saved"] = True
             self.publish()
+
+    def reset_session(self):
+        self.session, self.summary, self.history, self.card = [], None, [], None
+        self.state(summary=None, marked=[], clean=None)
+        self.publish()
 
     # ── 에피소드 ──
 
@@ -252,7 +276,9 @@ class Main(Plugin):
         self.recording = False
         t = self.buf_t
         arms = {k: np.asarray(v) for k, v in self.buf.items() if len(v) == len(t) and len(v)}
-        res = analyze(t, arms, self.ref, self.limits)
+        # 마지막 에피소드는 저장·마무리까지 recording 으로 보여 끝난 뒤 정지가 실제보다 길게 나온다 — 그 항목은 보지 않는다
+        res = analyze(t, arms, self.ref, replace(self.limits, tail_check_s=float("inf")) if last else self.limits)
+        res.metrics["end_unsure"] = last
         d = res.to_dict()
         if self.partial:
             d["findings"].insert(0, {"level": "검토 필요", "code": "partial",
@@ -278,10 +304,8 @@ class Main(Plugin):
             "reason": next((f["text"] for f in d["findings"] if f["level"] != GOOD), "")})
         del self.history[HISTORY_N:]
         self.write_log(card)
-        self.session.append({"episode": ep, "verdict": d["verdict"], "marked": False, "duration_s": res.metrics.get("duration_s"), "lead": res.metrics.get("lead_idle_s"), "metrics": res.metrics,
+        self.session.append({"episode": ep, "verdict": d["verdict"], "marked": False, "duration_s": res.metrics.get("duration_s"), "lead": res.metrics.get("lead_idle_s"), "last": last, "metrics": res.metrics,
                              "codes": [f["code"] for f in d["findings"] if f["level"] != GOOD]})
-        if last:
-            self.make_summary()
         self.state(phase="점검 끝", detail=f"에피소드 {ep_no(ep)}: {d['verdict']}")
         self.publish()
         self.log.info("에피소드 %s → %s %s", ep_no(ep), d["verdict"], " / ".join(f["text"] for f in d["findings"]))
@@ -306,10 +330,45 @@ class Main(Plugin):
 
     # ── 버튼 ──
 
-    def make_summary(self):
-        """녹화가 끝나면 — 이번 녹화의 판정 분포와 가장 잦은 문제, 그에 맞는 조언 한 줄."""
+    def end_recording(self, last_ep, ok: bool):
+        if self.summary is not None:      # 이미 끝난 녹화다(이어 쓴 기록)
+            return
+        if self.card and self.card.get("rerecord_requested") and not self.card.get("rerecorded"):
+            self.mark_rerecorded(self.card["episode"])      # 다시 찍기를 누른 뒤 끝났다 — LeRobot 이 그 에피소드를 버렸다
+            self.make_summary("다시 찍기 도중에 녹화가 끝났습니다")
+        else:
+            self.make_summary(self.why_unsure(last_ep, ok))
+        self.publish()
+
+    def why_unsure(self, last_ep, ok: bool) -> str:
+        """이번 녹화의 에피소드와 데이터셋의 마지막 N개를 순서대로 짝지을 수 없는 이유. 짝지을 수 있으면 빈 문자열."""
+        if not ok:
+            return "녹화가 오류로 끝나, 마지막 에피소드가 저장됐는지 알 수 없습니다"
+        if self.before is None:
+            return NO_BEFORE
+        # 시나리오 녹화는 실패로 표시한 에피소드도 저장하면서 번호(시도 수)는 그대로 둔다 — 다시 찍은 것과 구분되지 않는다
+        try:
+            r = self.api.get("/api/recording/scenario")
+        except Exception as e:  # noqa: BLE001 — 여기서 멈추면 요약이 아예 안 나온다
+            self.log.warning("시나리오 상태를 못 읽음: %s", e)
+            r = None
+        if r is None or not r.ok:
+            return "시나리오 녹화였는지 확인하지 못했습니다"
+        if (r.json() or {}).get("active"):
+            return "시나리오 녹화는 에피소드 번호가 시도 수라서 데이터셋의 에피소드와 짝지을 수 없습니다"
+        eps = [x["episode"] for x in self.session if not x.get("rerecorded")]
+        if eps and (eps[-1] != last_ep or any(b != a + 1 for a, b in zip(eps, eps[1:]))):
+            return "점검하지 못한 에피소드가 있습니다"
+        if any(x.get("duration_s") is None for x in self.session if not x.get("rerecorded")):
+            return "팔 값을 읽지 못한 에피소드가 있어 길이를 확인할 수 없습니다"
+        return ""
+
+    def make_summary(self, no_clean: str = ""):
+        """녹화가 끝나면 — 이번 녹화의 판정 분포와 가장 잦은 문제, 그에 맞는 조언 한 줄.
+        no_clean 이 있으면 어느 에피소드인지 확실하지 않다는 뜻이라 [지운 사본 만들기]를 막는다."""
         kept = [x for x in self.session if not x.get("rerecorded")]
-        from collections import Counter
+        if not kept:
+            return
         verdicts = Counter(x["verdict"] for x in kept)
         codes = Counter(c for x in kept for c in x["codes"] if c != "partial")
         top = codes.most_common(1)[0] if codes else None
@@ -325,7 +384,8 @@ class Main(Plugin):
         rv = review([x["metrics"] for x in kept], self.limits)
         self.summary["review"] = [{"episode": kept[i]["episode"], "text": new[0].text, "code": new[0].code}
                                   for i, new in sorted(rv.items())][:10]
-        self.summary["datasets"] = self.recent_datasets()
+        self.summary["no_clean"] = no_clean
+        self.summary["datasets"] = None            # 녹화가 완전히 끝난 뒤(허브 업로드까지) find_datasets() 가 채운다
         self.state(summary=self.summary, marked=self.marked_list())
         self.log.info("녹화 요약: %s", self.summary)
 
@@ -388,21 +448,59 @@ class Main(Plugin):
                    detail=f"에피소드 {ep_no(ep)}: " + ("지울 목록에 넣었습니다" if row["marked"] else "지울 목록에서 뺐습니다"))
         self.publish()
 
-    def recent_datasets(self, n: int = 8) -> list[str]:
-        """최근에 바뀐 데이터셋 — 녹화 상태에 데이터셋 이름이 없어 화면에서 고르게 한다(맨 앞이 방금 녹화한 것일 가능성이 크다).
-        `GET /api/datasets` 는 바뀐 시각이 최근인 것부터 준다."""
+    def watch_datasets(self, status: dict):
+        """이번 녹화로 늘어난 데이터셋을 찾기 위해 데이터셋별 에피소드 수를 읽어 둔다 — 플러그인을 켤 때, 녹화가 완전히 끝났을 때,
+        사본을 만든 뒤. 데이터셋 폴더를 모두 훑어 그동안 게이트웨이가 멈추는 요청이라(길어지면 heartbeat 이 끊겨 E-STOP 이 걸린다)
+        녹화가 도는 동안에는 절대 부르지 않는다. 못 읽으면 10초 뒤 다시 읽는다."""
+        if status.get("state") in ("running", "starting", "stopping"):
+            if self.idle_seen:
+                self.idle_seen = False
+                self.before, self.totals = self.totals, None
+                self.rec_from = time.time_ns()
+            return
+        if not self.idle_seen:
+            self.idle_seen = True
+            self.rec_to, self.next_totals = time.time_ns(), 0.0
+        if self.totals is not None or time.monotonic() < self.next_totals:
+            return
+        self.next_totals = time.monotonic() + 10
         try:
-            r = self.api.get("/api/datasets", timeout_s=30)
+            now = self.episode_counts()
+            s = self.summary
+            if s is not None and not s.get("no_clean") and s.get("datasets") is None:
+                self.find_datasets(now)
+            self.totals = now
         except Exception as e:  # noqa: BLE001 — 목록이 없어도 점검은 계속한다
-            self.log.warning("데이터셋 목록 실패: %s", e)
-            return []
+            self.log.warning("데이터셋 목록을 읽지 못함: %s", e)
+
+    def episode_counts(self) -> dict[str, int]:
+        r = self.api.get("/api/datasets", timeout_s=30)
         rows = r.json() if r.ok else None
-        if isinstance(rows, dict):
-            rows = rows.get("datasets")
         if not isinstance(rows, list):
-            self.log.warning("데이터셋 목록 실패: %s %s", r.status, r.detail)
-            return []
-        return [str(d["id"]) for d in rows if isinstance(d, dict) and d.get("id")][:n]
+            raise RuntimeError(f"{r.status} {r.detail}")
+        return {str(d["id"]): int(d.get("total_episodes") or 0) for d in rows if isinstance(d, dict) and d.get("id")}
+
+    def find_datasets(self, now: dict[str, int]):
+        """방금 끝난 녹화의 데이터셋 후보 {이름: {"n": 에피소드 수, "rev": 판}}. 녹화 상태에 이름이 없어 이렇게 찾고 사람이 확인해 고른다.
+        두 가지가 모두 맞아야 한다. 녹화가 끝난 때 한 번만 정한다.
+        - 에피소드가 이번 녹화만큼 정확히 늘었다. 저장되지 않은 에피소드(다시 찍기 직후 정지, 녹화가 죽음)나 점검이 못 본 에피소드가
+          있으면 짝이 밀려 엉뚱한 것을 빼게 된다. 길이만으로는 비슷한 에피소드끼리 구분되지 않는다.
+        - `rev`(info.json 을 마지막으로 쓴 시각, ns)가 이번 녹화 시간 안이다. 녹화 중에는 Studio 가 데이터셋 편집을 막으므로, 녹화
+          사이에 만든 사본·백업은 수가 우연히 같아도 걸러진다."""
+        n, before = self.summary["n"], self.before
+        found = {}
+        for name in [k for k, v in now.items() if before is not None and v == before.get(k, 0) + n]:
+            rev = (self.dataset(name) or {}).get("rev")
+            if rev and self.rec_from <= rev <= self.rec_to:
+                found[name] = {"n": now[name], "rev": rev}
+        self.summary["datasets"] = found
+        if before is None:
+            self.summary["no_clean"] = NO_BEFORE
+        elif not found:
+            self.summary["no_clean"] = (f"에피소드가 이번 녹화만큼({n}개) 늘어난 데이터셋이 없습니다 — 저장되지 않았거나 점검하지 못한 에피소드가 있거나, "
+                                        f"앞 녹화 뒤에 그 데이터셋을 편집하거나 지우고 찍었습니다(이럴 때는 다음부터 녹화 전에 플러그인을 껐다 켜세요)")
+        self.state(summary=self.summary)
+        self.save_session()
 
     def dataset(self, repo_id: str) -> dict | None:
         """데이터셋 정보. 없으면 None, 읽지 못하면 RuntimeError."""
@@ -419,48 +517,61 @@ class Main(Plugin):
             name, i = f"{base}_{i}", i + 1
         return name
 
+    def tell_clean(self, ok: bool | None, text: str, **kw):
+        """사본 만들기 결과 한 줄. ts 가 있어야 같은 문구가 또 나와도 화면이 새 결과로 알고 버튼을 다시 연다."""
+        self.state(clean={"ok": ok, "text": text, "ts": time.time(), **kw})
+
     def start_clean(self, dataset: str):
         if self.worker and self.worker.is_alive():
             return
         if self.summary is None:
-            self.state(clean={"ok": False, "text": "녹화가 끝난 뒤에 만들 수 있습니다"})
+            self.tell_clean(False, "녹화가 끝난 뒤에 만들 수 있습니다")
             return
-        if not dataset:
-            self.state(clean={"ok": False, "text": "데이터셋을 고르세요"})
+        if self.summary.get("no_clean"):
+            self.tell_clean(False, f"{self.summary['no_clean']}. 사본은 Studio 데이터셋 화면에서 영상을 보고 만드세요")
+            return
+        if self.summary.get("datasets") is None:
+            self.tell_clean(False, "녹화가 아직 마무리되지 않았습니다(허브 업로드 포함) — 끝나면 만들 수 있습니다")
+            return
+        if not self.idle_seen:
+            self.tell_clean(False, "녹화 중에는 만들 수 없습니다 — 끝난 뒤 다시 누르세요")
+            return
+        if dataset not in self.summary["datasets"]:
+            self.tell_clean(False, "이번 녹화의 데이터셋을 고르세요")
             return
         self.worker = threading.Thread(target=self.run_clean, args=(dataset,), name="clean", daemon=True)
         self.worker.start()
 
     def run_clean(self, dataset: str):
         """이번 녹화에서 저장된 에피소드 = 그 데이터셋의 마지막 N개(다시 찍은 것은 저장되지 않는다).
-        순서대로 짝짓고 길이가 맞는지 확인한 뒤에만 사본을 만든다 — 맞지 않으면 아무것도 하지 않는다.
+        데이터셋은 find_datasets() 가 수와 쓴 시각으로 고른 후보만 온다. 그 뒤로 바뀌지 않았고 길이도 맞을 때만 순서대로 짝짓는다.
         만드는 것은 Studio 의 편집 유닛이다. 플러그인은 부르고 기다린 뒤 결과를 확인만 한다."""
         try:
             kept = [x for x in self.session if not x.get("rerecorded")]
             marked = [i for i, x in enumerate(kept) if x.get("marked")]
             if not marked:
-                self.state(clean={"ok": False, "text": "지울 목록이 비어 있습니다"})
+                self.tell_clean(False, "지울 목록이 비어 있습니다")
                 return
             info = self.dataset(dataset)
             if info is None:
-                self.state(clean={"ok": False, "text": f"{dataset} 를 찾지 못했습니다"})
+                self.tell_clean(False, f"{dataset} 를 찾지 못했습니다")
                 return
             fps = float(info.get("fps") or 0)
             eps = sorted((e for e in info.get("episodes") or [] if isinstance(e, dict) and "episode_index" in e),
                          key=lambda e: int(e["episode_index"]))
-            if fps <= 0 or len(eps) < len(kept):
-                self.state(clean={"ok": False, "text": f"{dataset} 의 에피소드({len(eps)}개)가 이번 녹화({len(kept)}개)보다 적습니다 — 다른 데이터셋입니다"})
+            then = self.summary["datasets"][dataset]
+            if fps <= 0 or len(eps) != then["n"] or info.get("rev") != then["rev"]:
+                self.tell_clean(False, f"{dataset} 가 녹화가 끝난 뒤 바뀌었습니다(에피소드 {then['n']}개 → {len(eps)}개) — 만들지 않았습니다")
                 return
             tail = eps[len(eps) - len(kept):]
             bad = []
             for x, r in zip(kept, tail):
-                if x.get("duration_s") is None:
-                    continue
-                d = float(r.get("length") or 0) / fps
-                if abs(d - x["duration_s"]) > CLEAN_TOL_S:
+                d, t = float(r.get("length") or 0) / fps, x["duration_s"]
+                low = 0.0 if x.get("last") else t * CLEAN_SLOW - CLEAN_TOL_S      # 마지막 것은 저장·마무리 시간까지 재어 길게 나온다
+                if not low <= d <= t + CLEAN_TOL_S:
                     bad.append(f"에피소드 {ep_no(x['episode'])}: 점검 {x['duration_s']:.1f}초 / 데이터셋 {d:.1f}초")
             if bad:
-                self.state(clean={"ok": False, "text": f"{dataset} 의 마지막 {len(kept)}개가 이번 녹화와 길이가 다릅니다 — 만들지 않았습니다. " + "; ".join(bad[:3])})
+                self.tell_clean(False, f"{dataset} 의 마지막 {len(kept)}개가 이번 녹화와 길이가 다릅니다 — 만들지 않았습니다. " + "; ".join(bad[:3]))
                 return
             idx = [int(tail[i]["episode_index"]) for i in marked]
             new_id = self.free_name(f"{dataset}_clean")
@@ -468,17 +579,17 @@ class Main(Plugin):
                 "operation": "delete_episodes", "params": {"episode_indices": idx}, "new_repo_id": new_id}, timeout_s=30)
             if not r.ok:
                 why = r.detail or str(r.status)      # 409 는 녹화·추론·다른 편집과 겹쳤거나 이름이 이미 있을 때 — Studio 가 이유를 준다
-                self.state(clean={"ok": False, "text": f"만들지 못했습니다: {why}"})
+                self.tell_clean(False, f"만들지 못했습니다: {why}")
                 self.log.warning("지운 사본 요청 거절: %s %s", r.status, r.detail)
                 return
-            self.state(clean={"ok": None, "text": f"{new_id} 만드는 중 (에피소드 {len(idx)}개 뺌)"})
+            self.tell_clean(None, f"{new_id} 만드는 중 (에피소드 {len(idx)}개 뺌)")
             self.log.info("지운 사본 요청: %s → %s, 뺄 것 %s", dataset, new_id, idx)
             done = self.wait_edit()
             if done is None:
                 return
             state, log = done
             if state == "error":
-                self.state(clean={"ok": False, "text": f"{new_id} 를 만들지 못했습니다 — " + (" / ".join(log[-2:]) or "편집 로그 없음")})
+                self.tell_clean(False, f"{new_id} 를 만들지 못했습니다 — " + (" / ".join(log[-2:]) or "편집 로그 없음"))
                 self.log.warning("지운 사본 실패: %s", log)
                 return
             out = self.dataset(new_id)
@@ -491,12 +602,13 @@ class Main(Plugin):
                         f"원본은 그대로입니다")
             else:
                 text = f"{new_id} 의 에피소드 수가 맞지 않습니다({n_new}개, 기대 {len(eps) - len(idx)}개) — 쓰지 마세요"
-            self.state(clean={"ok": ok, "text": text, "target": new_id})
+            self.next_totals, self.totals = 0.0, None        # 새 사본에 이어 찍을 수도 있다 — 수를 다시 읽는다
+            self.tell_clean(ok, text, target=new_id)
             self.log.info("지운 사본: %s %s → %s (%s)", dataset, len(eps), n_new, "맞음" if ok else "틀림")
         except PluginStop:
             return                                   # 플러그인을 끄는 중 — 편집은 Studio 에서 계속 돈다
         except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
-            self.state(clean={"ok": False, "text": f"실패: {str(e)[:300]}"})
+            self.tell_clean(False, f"실패: {str(e)[:300]}")
             self.log.error("지운 사본 실패: %s", traceback.format_exc())
 
     def wait_edit(self) -> tuple[str, list[str]] | None:
@@ -504,12 +616,16 @@ class Main(Plugin):
         오래 걸리면 None(편집은 Studio 에서 계속 돈다). 플러그인을 끄면 self.sleep 이 PluginStop 을 던진다."""
         deadline = time.monotonic() + CLEAN_WAIT_S
         while time.monotonic() < deadline:
-            r = self.api.get("/api/datasets/edit-status", timeout_s=10)
-            st = r.json() if r.ok else None
+            try:
+                r = self.api.get("/api/datasets/edit-status", timeout_s=10)
+                st = r.json() if r.ok else None
+            except Exception as e:  # noqa: BLE001 — 한 번 못 읽어도 편집은 계속 돈다. 다시 읽는다
+                self.log.warning("편집 상태를 못 읽음: %s", e)
+                st = None
             if isinstance(st, dict) and not st.get("running"):
                 return str(st.get("state") or ""), [str(x) for x in st.get("log") or []]
             self.sleep(CLEAN_POLL_S)
-        self.state(clean={"ok": False, "text": "사본 만들기가 오래 걸립니다 — Studio 데이터셋 화면에서 확인하세요"})
+        self.tell_clean(False, "사본 만들기가 오래 걸립니다 — Studio 데이터셋 화면에서 확인하세요")
         return None
 
     # ── 출력 ──
@@ -534,13 +650,13 @@ class Main(Plugin):
         note = ""
         if m.get("duration_s") is not None and m.get("active_s") is not None:
             note = (f"길이 {m['duration_s']:.1f}초 = 시작 전 {m.get('lead_idle_s', 0):.1f}초 + 동작 {m['active_s']:.1f}초"
-                    f" + 끝난 뒤 {m.get('tail_idle_s', 0):.1f}초")
+                    f" + 끝난 뒤 {m.get('tail_idle_s', 0):.1f}초" + ("(저장 시간 포함)" if m.get("end_unsure") else ""))
         lines = [f["text"] for f in c.get("findings", []) if f["level"] != GOOD][:3]
         if c.get("can_rerecord"):
             # 다시 찍기 버튼은 Studio 의 [← 재녹화] 하나만 둔다(같은 일을 하는 버튼이 둘이면 헷갈린다) — 카드는 안내만
             actions = []
             if lvl in ("check", "redo"):
-                lines.append("다시 찍으려면 아래 에피소드 제어의 [← 재녹화]를 누르세요 (리셋 동안만)")
+                lines.append("다시 찍으려면 에피소드 제어의 [← 재녹화]를 누르세요 (리셋 동안만)")
             note = (note + " · " if note else "") + "리셋이 끝나면 [나중에 지울 목록에 넣기]로 바뀝니다"
         elif c.get("rerecorded") or c.get("rerecord_requested"):
             actions = []
@@ -554,8 +670,8 @@ class Main(Plugin):
 
     def counts(self) -> dict:
         c = {"사용 가능": 0, "트리밍 대상": 0, "검토 필요": 0, "재녹화 필요": 0, "다시 찍음": 0}
-        for h in self.history:
-            c[h["verdict"]] = c.get(h["verdict"], 0) + 1
+        for x in self.session:
+            c["다시 찍음" if x.get("rerecorded") else x["verdict"]] += 1
         return c
 
     def write_log(self, row: dict):
