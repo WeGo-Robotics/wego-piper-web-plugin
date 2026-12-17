@@ -21,6 +21,7 @@ It never modifies the platform source.
 |---|---|
 | [defm-probe](plugins/defm-probe/) | Feeds RealSense depth into DeFM, a depth-pretrained encoder, and shows feature PCA and click similarity side by side with ImageNet ResNet18 (depth grayscale and color). A sanity check before putting depth into a policy. |
 | [episode-check](plugins/episode-check/) | Checks each episode right after it is recorded and shows a verdict (usable / trim / review / re-record) with the reason. |
+| [outcome-check](plugins/outcome-check/) | Takes before/after photo pairs of a task and labels each one (moved / dropped / on the edge / still held) to build a test set for an episode-success judge. Photos stay on the machine. |
 | [record-setup](plugins/record-setup/) | Compares the current follower arm pose with a saved start pose joint by joint, so each recording starts from the same pose. It never moves the arm. |
 
 The latest version of each plugin is the highest-numbered zip in [`release/`](release/).

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>회차 성공 판정 — 촬영</title>
+<style>
+  :root { --bg:#171717; --panel:#262626; --line:#404040; --text:#e5e5e5; --muted:#a3a3a3; --accent:#2563eb; --good:#4ade80; --bad:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Noto Sans KR",sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  h1 { font-size:1.05rem; margin:0; } h2 { font-size:.95rem; margin:0; font-weight:600; }
+  #cam { font-size:.8rem; color:var(--muted); } #cam.off { color:var(--bad); }
+  button { font:inherit; color:var(--text); background:#404040; border:1px solid #525252; border-radius:6px; padding:9px 14px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:#a3a3a3; } button:disabled { opacity:.4; cursor:not-allowed; }
+  button:focus-visible, select:focus-visible, a:focus-visible { outline:2px solid #60a5fa; outline-offset:2px; }
+  button.pri { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  #estop { margin-left:auto; background:#b91c1c; border-color:#b91c1c; color:#fff; font-weight:700; }
+  main { max-width:1180px; margin:0 auto; padding:16px; display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
+  .shots { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
+  .shot { display:grid; gap:8px; align-content:start; }
+  .pic { aspect-ratio:4/3; background:#0a0a0a; border:1px solid var(--line); border-radius:8px; display:grid; place-items:center; overflow:hidden; color:var(--muted); font-size:.85rem; text-align:center; padding:0; }
+  .pic img { width:100%; height:100%; object-fit:contain; display:block; }
+  .shot.next .pic { border-color:#60a5fa; }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  select { font:inherit; background:#171717; color:inherit; border:1px solid #525252; border-radius:6px; padding:8px; min-width:0; max-width:100%; }
+  #msg { min-height:1.4em; font-size:.9rem; color:var(--bad); } #msg.ok { color:var(--good); }
+  .kinds { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); }
+  .kinds button { display:grid; gap:4px; text-align:left; padding:12px; }
+  .kinds .n { font-size:.8rem; color:var(--muted); font-variant-numeric:tabular-nums; } .kinds .done { color:var(--good); }
+  .hint { color:var(--muted); font-size:.85rem; margin:0; line-height:1.5; }
+  label { display:flex; gap:8px; align-items:center; font-size:.9rem; }
+  .list { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); }
+  .case { border:1px solid var(--line); border-radius:8px; background:var(--panel); overflow:hidden; }
+  .case .two { display:grid; grid-template-columns:1fr 1fr; gap:1px; background:var(--line); } .case img { width:100%; aspect-ratio:4/3; object-fit:contain; background:#0a0a0a; display:block; }
+  .case .t { padding:8px 10px; font-size:.82rem; display:grid; gap:6px; } .case .t b { font-weight:600; } .case small { color:var(--muted); }
+  .case button { padding:4px 9px; font-size:.8rem; }
+  a.dl { color:#93c5fd; font-size:.9rem; margin-left:auto; } [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>회차 성공 판정 — 촬영</h1><span id="cam">…</span>
+  <button id="estop">E-STOP</button>
+</header>
+<main>
+  <div class="bar"><label for="task">작업</label><select id="task"></select></div>
+  <div class="shots">
+    <div class="shot"><h2>지금 화면</h2><div class="pic" id="live">…</div></div>
+    <div class="shot" id="s-before"><h2>1. 시작 사진</h2><div class="pic"></div><button data-shot="before">시작 사진 찍기</button></div>
+    <div class="shot" id="s-after"><h2>2. 끝 사진</h2><div class="pic"></div><button data-shot="after">끝 사진 찍기</button></div>
+  </div>
+  <div>
+    <div class="bar"><h2>3. 정답을 누르면 저장됩니다</h2>
+      <label><input type="checkbox" id="keep">저장한 뒤 시작 사진은 그대로 두기</label></div>
+    <p class="hint">누르기 전에 사진에 손이나 사람이 찍히지 않았는지 보세요. 잘못 찍었으면 다시 찍으면 됩니다.</p>
+    <div id="msg" role="status"></div>
+    <div class="kinds" id="kinds"></div>
+  </div>
+  <div class="bar"><h2 id="count"></h2><a class="dl" id="dl">모두 내려받기 (zip)</a></div>
+  <p class="hint" id="empty">아직 저장한 쌍이 없습니다. 물체를 시작 자리에 놓고 시작 사진부터 찍으세요.</p>
+  <div class="list" id="list"></div>
+</main>
+<script>
+const P = __PREFIX__, $ = (s) => document.querySelector(s)
+let st = null, busy = false, asking = null, timer = null
+$('#dl').href = P + '/api/export.zip'
+$('#estop').onclick = () => fetch('/api/estop/trigger', {method:'POST'})
+function say(t, ok){ const m = $('#msg'); m.textContent = t; m.className = ok ? 'ok' : ''; clearTimeout(timer); if(ok) timer = setTimeout(() => { m.textContent = '' }, 2500) }
+async function call(path, body){
+  const r = await fetch(P + path, body ? {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)} : undefined)
+  const j = await r.json().catch(() => null)
+  if(!r.ok) throw new Error((j && typeof j.detail === 'string' && j.detail) || '요청이 실패했습니다 (' + r.status + ')')
+  return j
+}
+async function act(path, body, done){
+  if(busy) return
+  busy = true; paint()
+  try { st = await call(path, body); say(done, true) } catch(e){ say(e.message) }
+  busy = false; paint(); list()
+}
+const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e }
+function img(src, alt){ const i = el('img'); i.src = P + src; i.alt = alt; i.loading = 'lazy'; return i }
+function paint(){
+  if(!st) return
+  $('#cam').textContent = st.live ? '카메라 ' + st.camera : '카메라 ' + st.camera + ' — 프레임이 안 옵니다'
+  $('#cam').className = st.live ? '' : 'off'
+  const sel = $('#task')
+  if(sel.options.length !== st.tasks.length){ sel.replaceChildren(...st.tasks.map((t) => new Option(t, t))) }
+  const has = st.draft
+  for(const w of ['before', 'after']){
+    const box = $('#s-' + w), pic = box.querySelector('.pic'), key = String(has[w] ?? '')
+    if(pic.dataset.key !== key){
+      pic.dataset.key = key
+      pic.replaceChildren(key ? img('/api/draft/' + w + '.jpg?' + key, w === 'before' ? '시작 사진' : '끝 사진') : el('span', '', w === 'before' ? '물체를 시작 자리에 놓고 찍으세요' : '물체를 옮긴 뒤 찍으세요'))
+    }
+    const b = box.querySelector('button')
+    b.textContent = (w === 'before' ? '시작 사진' : '끝 사진') + (key ? ' 다시 찍기' : ' 찍기')
+    b.disabled = busy || !st.live || (w === 'after' && !('before' in has))
+    const next = w === 'before' ? !('before' in has) : ('before' in has && !('after' in has))
+    b.className = next ? 'pri' : ''; box.classList.toggle('next', next)
+  }
+  const ready = 'before' in has && 'after' in has
+  const ks = $('#kinds')
+  if(!ks.children.length) for(const k of st.kinds){
+    const b = el('button'); b.dataset.kind = k.key; b.append(el('span', '', k.label), el('span', 'n'))
+    b.onclick = () => act('/api/save', {task: sel.value, kind: k.key, keep_before: $('#keep').checked}, '저장했습니다: ' + k.label)
+    ks.append(b)
+  }
+  st.kinds.forEach((k, i) => {
+    const b = ks.children[i], n = b.querySelector('.n')
+    b.disabled = busy || !ready
+    n.textContent = k.goal ? k.n + ' / ' + k.goal : k.n + '쌍'; n.classList.toggle('done', k.goal > 0 && k.n >= k.goal)
+  })
+}
+function list(){
+  if(!st) return
+  $('#count').textContent = '저장한 쌍 ' + st.rows.length; $('#empty').hidden = st.rows.length > 0; $('#dl').hidden = !st.rows.length
+  $('#list').replaceChildren(...st.rows.map((r) => {
+    const c = el('div', 'case'), two = el('div', 'two'), t = el('div', 't'), v = '?' + encodeURIComponent(r.at)
+    two.append(img('/api/cases/' + r.episode + '/before.jpg' + v, '시작'), img('/api/cases/' + r.episode + '/after.jpg' + v, '끝'))
+    const foot = el('div', 'bar')
+    const btn = (text, fn) => { const b = el('button', '', text); b.onclick = fn; return b }
+    // 브라우저 확인창을 쓰지 않는다 — 메인 창과 스레드가 같아 E-stop heartbeat 가 멎는다
+    if(asking === r.episode) foot.append('지울까요?', btn('지우기', () => { asking = null; act('/api/delete', {episode: r.episode}, '지웠습니다') }), btn('취소', () => { asking = null; list() }))
+    else foot.append(btn('삭제', () => { asking = r.episode; list() }))
+    t.append(el('b', '', '#' + r.episode + ' ' + r.kind), el('small', '', r.task), foot); c.append(two, t); return c
+  }))
+}
+for(const b of document.querySelectorAll('[data-shot]')) b.onclick = () => act('/api/shoot', {which: b.dataset.shot}, '찍었습니다')
+async function poll(){ if(!busy){ try { const s = await call('/api/state'); if(!busy){ const grew = !st || s.rows.length !== st.rows.length; st = s; paint(); if(grew) list() } } catch(e){ if(st){ st.live = false; st.draft = {}; paint() } $('#cam').textContent = '촬영 도구가 꺼졌습니다. Studio 창을 열어 둔 채 플러그인을 다시 [시작]하세요 (저장한 사진은 남아 있습니다)'; $('#cam').className = 'off' } } setTimeout(poll, 1000) }
+// 한 장을 다 받은 뒤 다음 장을 부른다 — 느린 망에서 요청이 쌓이지 않는다
+function live(){
+  const i = new Image()
+  i.onload = () => { i.alt = '지금 화면'; $('#live').replaceChildren(i); setTimeout(live, 150) }
+  i.onerror = () => { $('#live').replaceChildren(el('span', '', '프레임이 안 옵니다')); setTimeout(live, 1000) }
+  i.src = P + '/api/live.jpg?' + Date.now()
+}
+poll(); live()
+</script>
+</body>
+</html>
