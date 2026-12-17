@@ -1,44 +1,40 @@
 #!/usr/bin/env python3
-"""episode-trim (정리본 만들기) — 고른 데이터셋의 시작·끝 정지를 잘라 낸 새 사본을 만든다.
+"""episode-trim (정리본 만들기) — 고른 데이터셋의 시작·끝 정지를 잘라 낸 새 사본을 Studio 에 만들게 한다.
 
 1. 시작하면 미리보기만 한다 — 에피소드마다 몇 초 잘리는지와 "확인 권장" 표시. 아무것도 쓰지 않는다.
+   프레임별 상태·명령은 `GET /api/datasets/{id}/episodes/{ep}/bundle` 의 `state_action.csv`, 영상 위치는
+   `GET /api/datasets/{id}` 에서 읽는다(`datasets.read`). 데이터셋 폴더를 직접 열지 않는다.
 2. 화면에서 에피소드를 열어 남길 범위를 직접 바꿀 수 있다(명령 set_manual / clear_manual). 바꾼 값은
    <runtime>/manual-<원본>.json 에 남아 다시 켜도 이어진다.
-3. [정리본 만들기](명령 build)를 누르면 새 사본을 만들고, 다시 열어 원본과 같은지 검증한다.
-원본은 읽기만 한다. 같은 이름의 사본이 있으면 거절한다. 녹화가 돌고 있으면 만들지 않는다. 규칙·근거는 DESIGN.md.
+3. [정리본 만들기](명령 build)를 누르면 에피소드별 남길 범위를 `POST /api/datasets/{id}/trim`(`datasets.write`)에
+   넘긴다. 행 삭제·번호·영상 시각·통계·사본 폴더·검증은 Studio 의 변환기가 한다. 원본은 바뀌지 않고, 같은 이름이
+   있거나 녹화·다른 편집이 도는 중이면 Studio 가 거절한다(409). 끝나면 새 사본의 프레임 수와 범위를 확인한다.
+규칙·근거는 DESIGN.md.
 """
 
 from __future__ import annotations
 
 import json
-import os
+import re
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
-
-import pandas as pd
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from piper_plugin import Plugin  # noqa: E402
-from trim_core import TrimParams  # noqa: E402
-from trim_lerobot import analyze_dataset, build, verify  # noqa: E402
+from dataset_api import image_cams, state_action, video_refs  # noqa: E402
+from trim_core import TrimParams, analyze, trim_ranges  # noqa: E402
 
-LEROBOT_ROOT = Path(os.environ.get("HF_HOME", "/data/hf")) / "lerobot"
+REPO_ID = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+BUILD_WAIT_S = 1800
+POLL_S = 2.0
 
 
-def video_refs(src: Path, src_id: str) -> dict[int, list[dict]]:
-    """에피소드별 카메라 영상 위치 — 화면은 Studio 의 데이터셋 영상 경로로 직접 받는다."""
-    info = json.loads((src / "meta" / "info.json").read_text())
-    cams = [k for k, v in info["features"].items() if v.get("dtype") == "video"]
-    e = pd.concat([pd.read_parquet(f) for f in sorted((src / "meta" / "episodes").rglob("*.parquet"))])
-    out = {}
-    for _, r in e.iterrows():
-        out[int(r["episode_index"])] = [{
-            "name": c.split(".")[-1],
-            "url": f"/api/datasets/{src_id}/videos/{c}/{int(r[f'videos/{c}/chunk_index'])}/{int(r[f'videos/{c}/file_index'])}",
-            "t0": float(r[f"videos/{c}/from_timestamp"])} for c in cams]
-    return out
+def ds_path(repo_id: str) -> str:
+    return f"/api/datasets/{quote(repo_id, safe='/')}"
 
 
 class Main(Plugin):
@@ -48,31 +44,70 @@ class Main(Plugin):
                                  min_move_s=float(self.config.get("min_move_s", 0.2)))
         self.suffix = str(self.config.get("suffix") or "_trim").strip() or "_trim"
         self.worker: threading.Thread | None = None
+        self.plans: dict = {}
         self.select(str(self.config.get("source") or "").strip())
+
+    # ── Studio API ──
+
+    def dataset(self, repo_id: str) -> dict | None:
+        """데이터셋 상세. 없으면 None, 읽지 못하면 RuntimeError."""
+        r = self.api.get(ds_path(repo_id), timeout_s=30)
+        if r.status == 404:
+            return None
+        if not r.ok or not isinstance(r.json(), dict):
+            raise RuntimeError(f"{repo_id} 를 읽지 못했습니다 ({r.status} {r.detail})")
+        return r.json()
+
+    def read_episodes(self, detail: dict) -> dict:
+        """에피소드마다 (상태, 명령). 묶음 API 는 카메라 사진도 넣으므로 카메라 하나·첫 장면만 고르게 해 가볍게 둔다."""
+        cams = image_cams(detail)
+        q = (f"cams={quote(cams[0])}&" if cams else "") + "at=every:100000"
+        eps = sorted(int(e["episode_index"]) for e in detail.get("episodes") or [] if "episode_index" in e)
+        out = {}
+        for i, ep in enumerate(eps):
+            if self.stopping:
+                break
+            r = self.api.get(f"{ds_path(self.src_id)}/episodes/{ep}/bundle?{q}", timeout_s=60)
+            if not r.ok:
+                raise RuntimeError(f"에피소드 {ep} 를 읽지 못했습니다 ({r.status} {r.detail})")
+            out[ep] = state_action(r.body)
+            if i % 10 == 9:
+                self.state(detail=f"{self.src_id} 읽는 중 — 에피소드 {i + 1}/{len(eps)}")
+        return out
+
+    # ── 고르기 ──
 
     def select(self, src_id: str, name: str = ""):
         """정리할 데이터셋을 고른다(시작할 때와 화면의 [불러오기]). 만든 뒤에도 다른 데이터셋으로 계속할 수 있다."""
         self.src_id = src_id
-        self.src = LEROBOT_ROOT / src_id if src_id else None
-        self.dst_id = (name or self.free_name(src_id)) if src_id else ""
-        self.dst = LEROBOT_ROOT / self.dst_id if self.dst_id else None
+        self.detail: dict | None = None
+        self.episodes: dict = {}
+        self.plans = {}
         self.manual_path = Path(self.env.runtime_dir) / f"manual-{src_id.replace('/', '__')}.json"
         self.manual = self.load_manual() if src_id else {}
         self.videos = {}
-        self.state(source=self.src_id, target=self.dst_id, params=self.params.__dict__, preview=None, result=None)
-        if self.check_source():
-            self.videos = video_refs(self.src, self.src_id)
-            self.preview()
+        self.dst_id = ""
+        self.state(source=self.src_id, target="", params=self.params.__dict__, preview=None, result=None)
+        if not self.check_source():
+            return
+        self.dst_id = name or self.free_name(src_id)
+        self.state(target=self.dst_id, phase="미리보기 중", detail=f"{self.src_id} 를 읽는 중")
+        self.videos = video_refs(self.src_id, self.detail)
+        try:
+            self.episodes = self.read_episodes(self.detail)
+        except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
+            self.state(phase="미리보기 실패", detail=str(e)[:300])
+            self.log.error("읽기 실패: %s", traceback.format_exc())
+            return
+        self.preview()
 
     def free_name(self, src_id: str) -> str:
         """새 사본 이름 — 원본<끝말>, 있으면 _2, _3 … 빈 이름 (덮어쓰지 않는다)."""
         base = f"{src_id}{self.suffix}"
-        if not (LEROBOT_ROOT / base).exists():
-            return base
-        i = 2
-        while (LEROBOT_ROOT / f"{base}_{i}").exists():
-            i += 1
-        return f"{base}_{i}"
+        name, i = base, 2
+        while self.dataset(name) is not None:
+            name, i = f"{base}_{i}", i + 1
+        return name
 
     # ── 사람이 바꾼 범위 ──
 
@@ -92,23 +127,31 @@ class Main(Plugin):
         if not self.src_id:
             self.state(phase="데이터셋을 고르세요", detail="설정 탭에서 정리할 데이터셋을 고른 뒤 다시 시작하세요")
             return False
-        if not (self.src / "meta" / "info.json").exists():
+        try:
+            self.detail = self.dataset(self.src_id)
+        except RuntimeError as e:
+            self.state(phase="읽기 실패", detail=str(e))
+            return False
+        if self.detail is None:
             self.state(phase="못 찾음", detail=f"{self.src_id} 를 찾지 못했습니다 — 로컬에 녹화한 데이터셋만 정리할 수 있습니다")
+            return False
+        if self.detail.get("trim"):
+            self.state(phase="이미 자른 사본", detail=f"{self.src_id} 는 이미 자른 사본입니다 — 원본을 고르세요")
             return False
         return True
 
+    def fps(self) -> float:
+        return float((self.detail or {}).get("fps") or 0)
+
     def preview(self):
-        self.state(phase="미리보기 중", detail=f"{self.src_id} 를 읽는 중")
-        try:
-            summary, plans = analyze_dataset(self.src, self.params, self.manual)
-        except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
-            self.state(phase="미리보기 실패", detail=str(e)[:300])
-            self.log.error("미리보기 실패: %s", traceback.format_exc())
+        if not self.episodes or self.fps() <= 0:
+            self.state(phase="미리보기 실패", detail=f"{self.src_id} 에 읽을 에피소드가 없습니다")
             return
-        fps = summary["fps"]
+        summary, plans = analyze(self.episodes, self.fps(), self.params, self.manual)
+        self.plans = plans
         eps = []
         for ep, pl in sorted(plans.items()):
-            d = pl.to_dict(fps)
+            d = pl.to_dict(self.fps())
             d.update(episode=ep, moving=pl.moving, cams=self.videos.get(ep, []))
             eps.append(d)
         nrev, nman = len(summary["review"]), len(summary["manual"])
@@ -135,10 +178,12 @@ class Main(Plugin):
                 return
             self.select(src_id, new)
             return
+        if not self.plans:
+            self.state(detail="미리보기가 없습니다 — 데이터셋을 먼저 불러오세요")
+            return
         if self.state_value("result") and name in ("set_manual", "clear_manual", "build"):
             # 만든 뒤 다시 고치면 새 이름으로 다시 만든다 — 만든 사본은 그대로 둔다
             self.dst_id = self.free_name(self.src_id)
-            self.dst = LEROBOT_ROOT / self.dst_id
             self.state(result=None, target=self.dst_id)
         if name == "set_manual":
             ep, first, last = int(args["episode"]), int(args["first"]), int(args["last"])
@@ -154,47 +199,81 @@ class Main(Plugin):
             self.save_manual()
             self.preview()
         elif name == "build":
-            self.start_build()
+            self.worker = threading.Thread(target=self.run_build, name="trim-build", daemon=True)
+            self.worker.start()
 
-    @staticmethod
-    def valid_name(name: str) -> bool:
-        import re
-        return bool(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name)) and ".." not in name \
-            and not (LEROBOT_ROOT / name).exists()
+    def valid_name(self, name: str) -> bool:
+        return bool(REPO_ID.fullmatch(name)) and ".." not in name and self.dataset(name) is None
 
     def state_value(self, key: str):
         return getattr(self, "_state", {}).get(key)
 
-    def start_build(self):
-        if not self.check_source():
-            return
-        act = self.robot.activity() or {}
-        if "recording" in (act.get("running") or []):
-            self.state(detail="녹화가 돌고 있어 만들지 않습니다 — 녹화를 마친 뒤 다시 누르세요")
-            return
-        if self.dst.exists():
-            self.state(detail=f"{self.dst_id} 가 이미 있습니다 — 설정에서 다른 끝말을 고르세요(덮어쓰지 않습니다)")
-            return
-        # 만들기·검증은 뒤에서 — 앞(반복 함수)이 상태를 계속 올려야 화면에서 진행이 사라지지 않는다(검증 약 25초 실측)
-        self.worker = threading.Thread(target=self.run_build, name="trim-build", daemon=True)
-        self.worker.start()
+    def note(self) -> str:
+        """사본 표식에 남길 규칙·임계값 — Studio 데이터셋 상세 화면에 보인다."""
+        p = self.params
+        text = (f"episode-trim: 시작 전·끝난 뒤 정지만 자름 — 정지 = 상태·명령 모두 {p.still_speed}눈금/초 미만, "
+                f"움직임 {p.min_move_s}초 이상, 출발 직전·멈춘 직후 {p.keep_s}초 남김")
+        if self.manual:
+            text += f". 사람이 범위를 바꾼 에피소드: {', '.join(str(e) for e in sorted(self.manual))}"
+        return text[:2000]
 
     def run_build(self):
-        self.state(phase="만드는 중", detail=f"{self.dst_id} 만드는 중")
+        """범위만 정해 Studio 에 넘기고, 끝나면 새 사본을 확인한다. 만드는 일은 Studio 의 편집 유닛이 한다."""
         try:
-            rep = build(self.src, self.dst, self.params, manual=self.manual)
-            self.state(phase="검증 중", detail="새 사본을 다시 열어 원본과 같은지 보는 중")
-            ver = verify(self.src, self.dst)
-        except Exception as e:  # noqa: BLE001
+            ranges = trim_ranges(self.plans)
+            if not ranges:
+                self.state(detail="자를 에피소드가 없습니다 — 모든 에피소드가 그대로입니다")
+                return
+            expect = sum(pl.n_after for pl in self.plans.values())
+            t0 = time.time()
+            r = self.api.post(f"{ds_path(self.src_id)}/trim", timeout_s=60,
+                              json={"ranges": ranges, "note": self.note(), "new_repo_id": self.dst_id})
+            if not r.ok:
+                why = r.detail or str(r.status)
+                if r.status == 409 and self.dst_id not in why:      # 이름 문제가 아니면 녹화·추론·다른 편집과 겹친 것
+                    why = "녹화나 다른 데이터셋 편집이 도는 중입니다 — 끝난 뒤 다시 누르세요"
+                self.state(phase="만들지 못함", detail=f"만들지 못했습니다: {why}")
+                self.log.warning("자르기 요청 거절: %s %s", r.status, r.detail)
+                return
+            self.state(phase="만드는 중", detail=f"{self.dst_id} 만드는 중 (에피소드 {len(ranges)}개 자름) — Studio 가 만들고 검증합니다")
+            self.log.info("자르기 요청: %s → %s, 에피소드 %d개", self.src_id, self.dst_id, len(ranges))
+            log = self.wait_edit()
+            if log is None:
+                return
+            out = self.dataset(self.dst_id)
+            if out is None:
+                self.state(phase="실패", detail=f"{self.dst_id} 가 만들어지지 않았습니다 — " + (" / ".join(log[-2:]) or "편집 로그 없음"))
+                return
+            got = int(out.get("total_frames") or 0)
+            cut = ((out.get("trim") or {}).get("episodes")) or {}
+            wrong = [ep for ep, (a, b) in ranges.items()
+                     if not isinstance(cut.get(ep), dict) or [cut[ep].get("first"), cut[ep].get("last")] != [a, b]]
+            ok = got == expect and not wrong
+            text = (f"프레임 {got}개, 범위 {len(ranges)}개 모두 요청과 같음" if ok else
+                    f"요청과 다름 — 프레임 {got}개(기대 {expect}개)" + (f", 범위가 다른 에피소드 {wrong[:5]}" if wrong else ""))
+            seconds = round(time.time() - t0, 1)
+            self.state(phase="끝" if ok else "확인 필요",
+                       result={"target": self.dst_id, "seconds": seconds, "verify": {"ok": ok, "text": text},
+                               "manual": sorted(self.manual)},
+                       detail=f"{self.dst_id} 를 만들었습니다 ({seconds}초). 확인: {text}. 학습 화면의 데이터셋 목록에 보입니다")
+            self.log.info("만들기 끝: %s, %s, 직접 조정 %s", self.dst_id, text, sorted(self.manual))
+        except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
             self.state(phase="실패", detail=str(e)[:300])
             self.log.error("만들기 실패: %s", traceback.format_exc())
-            return
-        ok = "같음" if ver["ok"] else f"다름 {ver['mismatches'][:5]}"
-        self.state(phase="끝", result={"target": self.dst_id, "seconds": rep["seconds"], "verify": ver,
-                                       "manual": sorted(self.manual)},
-                   detail=f"{self.dst_id} 를 만들었습니다 ({rep['seconds']}초). 검증: 표본 {ver['checked_frames']}프레임 원본과 {ok}. "
-                          f"학습 화면의 데이터셋 목록에 보입니다")
-        self.log.info("만들기 끝: %s, 검증 %s, 직접 조정 %s", self.dst_id, ver, sorted(self.manual))
+
+    def wait_edit(self) -> list[str] | None:
+        """편집 유닛이 끝날 때까지 기다린다 → 마지막 로그 줄. 플러그인을 끄거나 오래 걸리면 None(편집은 Studio 에서 계속 돈다)."""
+        deadline = time.monotonic() + BUILD_WAIT_S
+        while time.monotonic() < deadline:
+            if self.stopping:
+                return None
+            r = self.api.get("/api/datasets/edit-status", timeout_s=10)
+            st = r.json() if r.ok else None
+            if isinstance(st, dict) and not st.get("running"):
+                return [str(x) for x in st.get("log") or []]
+            time.sleep(POLL_S)
+        self.state(phase="확인 필요", detail="만들기가 오래 걸립니다 — Studio 데이터셋 화면에서 확인하세요")
+        return None
 
 
 if __name__ == "__main__":

@@ -170,3 +170,43 @@ def apply_manual(out: TrimPlan, state: np.ndarray, fps: float, p: TrimParams, fi
     _review(out, state, fps, p)
     out.review = [r for r in out.review if "잘림" not in r]      # 사람이 정한 길이는 다시 경고하지 않는다
     return warn
+
+
+def analyze(episodes: dict[int, tuple[np.ndarray, np.ndarray]], fps: float, p: TrimParams,
+            manual: dict | None = None) -> tuple[dict, dict[int, TrimPlan]]:
+    """미리보기 — 에피소드마다 얼마나 잘리는지. episodes: {에피소드: (상태[N, D], 명령[N, D])}.
+
+    manual: {에피소드: [남길 첫 프레임, 남길 마지막 프레임]} — 사람이 바꾼 범위. 자동값은 계획에 함께 남는다.
+    """
+    plans: dict[int, TrimPlan] = {}
+    for ep, (st, ac) in sorted(episodes.items()):
+        pl = plan(st, ac, fps, p)
+        rng = (manual or {}).get(int(ep)) or (manual or {}).get(str(int(ep)))
+        if rng:
+            apply_manual(pl, st, fps, p, int(rng[0]), int(rng[1]))
+        plans[int(ep)] = pl
+    tot0 = sum(x.n_before for x in plans.values())
+    tot1 = sum(x.n_after for x in plans.values())
+    summary = {"episodes": len(plans), "frames_before": tot0, "frames_after": tot1,
+               "removed_pct": round(100 * (tot0 - tot1) / max(tot0, 1), 1),
+               "lead_cut_s_median": round(float(np.median([x.lead_cut for x in plans.values()] or [0])) / fps, 2),
+               "tail_cut_s_median": round(float(np.median([x.tail_cut for x in plans.values()] or [0])) / fps, 2),
+               "skipped": {ep: x.skipped for ep, x in plans.items() if x.skipped},
+               "middle_pauses": sum(len(x.middle_pauses) for x in plans.values()), "fps": fps,
+               "review": sorted(ep for ep, x in plans.items() if x.review),
+               "manual": sorted(ep for ep, x in plans.items() if x.manual)}
+    return summary, plans
+
+
+def trim_ranges(plans: dict[int, TrimPlan]) -> dict[str, list[int]]:
+    """Studio `/trim` 에 넘길 범위 — 잘리는 에피소드만, {에피소드: [남길 첫 프레임, 남길 마지막 프레임]}(양끝 포함).
+    넘기지 않은 에피소드는 Studio 가 그대로 둔다. 남는 프레임이 한 덩어리가 아니면 자를 수 없다(영상을 다시 만들지 않는다)."""
+    out: dict[str, list[int]] = {}
+    for ep, pl in sorted(plans.items()):
+        if pl.n_after >= pl.n_before:
+            continue
+        if not pl.contiguous:
+            raise ValueError(f"에피소드 {ep}: 남는 프레임이 한 덩어리가 아닙니다 — 앞뒤만 자를 수 있습니다")
+        out[str(ep)] = [pl.first, pl.last]
+    return out
+

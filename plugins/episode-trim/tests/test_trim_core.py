@@ -111,3 +111,22 @@ def test_manual_range_overrides_and_warns_when_cutting_motion():
     assert p.n_after == p.n_before and w == [] and p.manual["auto"]["first"] == auto_first
     w = apply_manual(p, s, FPS, TrimParams(), first=auto_first + 20, last=p.n_before - 1)   # 동작까지 잘라 냄
     assert w and "움직이는" in w[0] and p.contiguous
+
+
+def test_analyze_and_ranges_only_for_cut_episodes():
+    from trim_core import analyze, trim_ranges
+    eps = {0: ep(), 1: ep(lead=0.2, tail=0.2), 2: ep(lead=0.0, move=6.0, tail=0.0)}
+    summary, plans = analyze(eps, FPS, TrimParams())
+    assert summary["episodes"] == 3
+    assert summary["frames_after"] == sum(p.n_after for p in plans.values())
+    r = trim_ranges(plans)
+    assert "0" in r and r["0"] == [plans[0].first, plans[0].last]
+    assert all(plans[int(k)].n_after < plans[int(k)].n_before for k in r)          # 안 잘리는 에피소드는 넘기지 않는다
+    assert all(0 <= a <= b < plans[int(k)].n_before for k, (a, b) in r.items())
+
+
+def test_analyze_applies_manual_range():
+    from trim_core import analyze, trim_ranges
+    s, a = ep()
+    _, plans = analyze({0: (s, a)}, FPS, TrimParams(), manual={"0": [5, len(s) - 3]})
+    assert trim_ranges(plans)["0"] == [5, len(s) - 3]

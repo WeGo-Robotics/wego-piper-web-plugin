@@ -131,7 +131,7 @@
         <div class="kv">확인 권장<b class="warn">${esc(s.review.length)}개</b></div>
         <div class="kv">직접 조정<b class="man">${esc(s.manual.length)}개</b></div>
       </div>
-      ${kv.result ? `<div class="${kv.result.verify.ok ? 'ok' : 'warn'}" style="margin-top:10px">만들었습니다: <b>${esc(kv.result.target)}</b> · ${esc(kv.result.seconds)}초 · 검증 ${esc(kv.result.verify.checked_frames)}프레임 ${kv.result.verify.ok ? '원본과 같음' : '다름 — 쓰지 마세요'}</div>
+      ${kv.result ? `<div class="${kv.result.verify.ok ? 'ok' : 'warn'}" style="margin-top:10px">만들었습니다: <b>${esc(kv.result.target)}</b> · ${esc(kv.result.seconds)}초 · 확인: ${esc(kv.result.verify.text)}${kv.result.verify.ok ? '' : ' — 쓰지 마세요'}</div>
         ${kv.result.verify.ok ? `<div class="row"><b>학습에 쓰기</b>
           <button id="goTrain">학습 화면 열기</button><button id="copyName">이름 복사</button>
           <span class="note">학습 화면의 데이터셋 선택에서 <b>${esc(kv.result.target)}</b> 를 고르면 됩니다. 카메라·관절 구성은 원본과 같아 다른 설정은 그대로 둡니다.</span></div>` : ''}` : ''}`
