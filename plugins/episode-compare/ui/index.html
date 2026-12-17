@@ -42,6 +42,7 @@
 <main>
   <div class="note">왼쪽 원본, 오른쪽 정리본이 <b>같은 순간에 시작</b>합니다. 정리본은 출발 전 대기가 짧아 팔이 먼저 움직이고, 동작 자체는 똑같습니다.
     아래 막대의 빨간 부분이 잘려 나간 구간입니다. <b>잘린 구간만 재생</b>으로 그 부분이 정말 가만히 있던 장면인지 확인하세요.</div>
+  <div id="warn" style="color:#f59e0b;font-weight:600"></div>
   <div id="msg"></div>
   <div class="row">
     <div class="col"><h3>원본 <span class="note" id="aInfo"></span></h3><div class="vids" id="A"></div><div class="bar" id="barA" title="눌러서 그 시점으로 이동"></div><div class="tip" id="tA">막대를 누르거나 끌어서 원하는 시점을 봅니다</div></div>
@@ -50,10 +51,13 @@
 </main>
 <script>
   const $ = (id) => document.getElementById(id)
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+  // 카메라끼리 어긋나면 맞춘다 — 빠르게 볼수록 허용 폭을 넓혀 계속 다시 맞추느라 끊기지 않게 한다
+  const slack = () => 0.1 * Math.max(2.5, speed)
   let items = [], it = null, speed = 2, A = [], B = [], stopAt = null
   document.querySelectorAll('.sp').forEach((b) => b.onclick = () => { speed = +b.dataset.s; document.querySelectorAll('.sp').forEach((x) => x.classList.toggle('on', x === b)); [...A, ...B].forEach((v) => v.playbackRate = speed) })
   function mk(el, list, key) {
-    el.innerHTML = it.cams.map((c, j) => `<video muted playsinline preload="auto" id="${key}${j}" src="${c[key]}"></video>`).join('')
+    el.innerHTML = it.cams.map((c, j) => `<video muted playsinline preload="auto" id="${key}${j}" src="${esc(c[key])}"></video>`).join('')
     return it.cams.map((_, j) => $(key + j))
   }
   let show = function () {
@@ -70,22 +74,30 @@
     $('msg').textContent = it.skipped ? `이 에피소드는 자르지 않았습니다: ${it.skipped}` : ''
     A[0].addEventListener('timeupdate', () => {
       const x = (A[0].currentTime - c.a0) / dur * 100; $('hA').style.left = `${Math.max(0, Math.min(100, x))}%`
-      if (stopAt !== null && A[0].currentTime >= stopAt) { [...A, ...B].forEach((v) => v.pause()); stopAt = null }
-      if (A[0].currentTime >= c.a1) A.forEach((v) => v.pause())
-      A.slice(1).forEach((v, j) => { const want = it.cams[j + 1].a0 + (A[0].currentTime - c.a0); if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want })
+      A.slice(1).forEach((v, j) => { const want = it.cams[j + 1].a0 + (A[0].currentTime - c.a0); if (Math.abs(v.currentTime - want) > slack()) v.currentTime = want })
     })
     B[0].addEventListener('timeupdate', () => {
       const bd = c.b1 - c.b0, x = (B[0].currentTime - c.b0) / bd * 100; $('hB').style.left = `${Math.max(0, Math.min(100, x))}%`
-      if (B[0].currentTime >= c.b1) B.forEach((v) => v.pause())
-      B.slice(1).forEach((v, j) => { const want = it.cams[j + 1].b0 + (B[0].currentTime - c.b0); if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want })
+      B.slice(1).forEach((v, j) => { const want = it.cams[j + 1].b0 + (B[0].currentTime - c.b0); if (Math.abs(v.currentTime - want) > slack()) v.currentTime = want })
     })
+  }
+  // 멈출 곳(잘린 구간 끝, 에피소드 끝)은 화면을 그릴 때마다 본다 — timeupdate(약 0.25초 간격)로만 보면
+  // 2·4배에서 같은 영상 파일의 다음 에피소드까지 넘어간다
+  function watch() {
+    if (!it) return
+    const c = it.cams[0]
+    if (A[0] && !A[0].paused) {
+      if (stopAt !== null && A[0].currentTime >= stopAt) { [...A, ...B].forEach((v) => v.pause()); stopAt = null }
+      else if (A[0].currentTime >= c.a1) A.forEach((v) => v.pause())
+    }
+    if (B[0] && !B[0].paused && B[0].currentTime >= c.b1) B.forEach((v) => v.pause())
+    if ((A[0] && !A[0].paused) || (B[0] && !B[0].paused)) requestAnimationFrame(watch)
   }
   ;function playFrom(aStart, aStop, withB) {
     stopAt = aStop
     A.forEach((v, j) => { v.playbackRate = speed; v.currentTime = it.cams[j].a0 + aStart })
     B.forEach((v, j) => { v.playbackRate = speed; v.currentTime = it.cams[j].b0; if (!withB) v.pause() })
-    A.forEach((v) => v.play().catch(() => {}))
-    if (withB) B.forEach((v) => v.play().catch(() => {}))
+    Promise.all([...A, ...(withB ? B : [])].map((v) => v.play().catch(() => {}))).then(() => requestAnimationFrame(watch))
   }
   $('play').onclick = () => playFrom(0, null, true)
   $('cutLead').onclick = () => { $('msg').textContent = `원본 0~${it.lead_cut_s}초: 잘려 나간 시작 구간 (정리본에서는 빠짐)`; playFrom(0, it.cams[0].a0 + it.lead_cut_s, false) }
@@ -124,15 +136,30 @@
   // ⚠ alert·confirm 금지 — heartbeat 가 멈춰 녹화·추론이 강제 종료된다 (플러그인 가이드 §7)
   const pname = location.pathname.split('/')[2] || 'episode-compare'
   $('estop').onclick = () => fetch('/api/estop/trigger', { method: 'POST' })
-  ;(async () => {
-    const d = await (await fetch(`/api/plugins/${pname}`)).json()
-    const kv = d.kv || {}
-    if (!kv.items) { $('msg').textContent = d.state === 'running' ? (kv.detail || '준비 중') : '꺼짐 — 통합 › 플러그인 › 정리본 비교에서 정리본을 고르고 시작하세요'; return }
-    items = kv.items
-    $('pair').textContent = `${kv.source} ↔ ${kv.trimmed}`
-    fill()
-    show()
-  })()
+  // 플러그인 상태를 2초마다 본다 — 화면을 먼저 열어도 준비가 끝나면 채우고, 다른 정리본으로 다시 시작하면 새로 채운다
+  let loaded = ''
+  async function poll() {
+    try {
+      const d = await (await fetch(`/api/plugins/${pname}`)).json()
+      const kv = d.kv || {}
+      if (d.state !== 'running' || !kv.items) {
+        loaded = ''; items = []; it = null; [...A, ...B].forEach((v) => v.pause()); A = []; B = []
+        $('A').innerHTML = $('B').innerHTML = $('barA').innerHTML = $('barB').innerHTML = $('pick').innerHTML = ''
+        $('pair').textContent = $('warn').textContent = ''
+        $('msg').textContent = d.state === 'running' ? (kv.detail || '준비 중') : '꺼짐 — 통합 › 플러그인 › 정리본 비교에서 정리본을 고르고 시작하세요'
+        return
+      }
+      const key = JSON.stringify([d.run_id, kv.source, kv.trimmed, kv.items.length])
+      if (key === loaded) return
+      loaded = key; items = kv.items
+      $('pair').textContent = `${kv.source} ↔ ${kv.trimmed}`
+      $('warn').textContent = kv.warn || ''
+      $('pick').innerHTML = ''
+      fill()
+      show()
+    } catch { $('msg').textContent = '게이트웨이 응답 없음' }
+  }
+  poll(); setInterval(poll, 2000)
 </script>
 </body>
 </html>

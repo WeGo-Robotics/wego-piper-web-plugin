@@ -32,7 +32,7 @@ class Main(Plugin):
         try:
             self._prepare()
         except NotReady as e:
-            self.state(phase=e.phase, detail=e.detail, items=None)
+            self.state(phase=e.phase, detail=e.detail, items=None, warn="")
             self.log.warning("%s: %s", e.phase, e.detail)
 
     def _prepare(self) -> None:
@@ -50,8 +50,12 @@ class Main(Plugin):
         if not items:
             raise NotReady("비교할 것 없음", f"{src_id} 와 {dst_id} 에 함께 있는 에피소드가 없습니다")
         cut = sum(1 for x in items if not x["skipped"])
-        self.state(phase="준비됨", source=src_id, trimmed=dst_id, items=items,
-                   detail=f"{src_id} ↔ {dst_id} · 에피소드 {len(items)}개 중 {cut}개 잘림")
+        marked = str((dst.get("trim") or {}).get("source") or "")
+        # 고른 원본이 자르기 기록과 다르면 에피소드 번호가 어긋날 수 있다 — 막지는 않고 알린다
+        warn = (f"자르기 기록의 원본은 {marked} 입니다 — 고른 원본({src_id})과 에피소드가 맞지 않을 수 있습니다"
+                if marked and marked != src_id else "")
+        self.state(phase="준비됨", source=src_id, trimmed=dst_id, items=items, warn=warn,
+                   detail=f"{src_id} ↔ {dst_id} · 에피소드 {len(items)}개 중 {cut}개 잘림" + (f" · 주의: {warn}" if warn else ""))
         self.log.info("비교 준비: %s ↔ %s (%d개)", src_id, dst_id, len(items))
 
     def loop(self):

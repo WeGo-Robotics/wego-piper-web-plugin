@@ -30,7 +30,7 @@ def test_cuts_come_from_the_trim_record_when_there_is_one():
     assert [(x["episode"], x["lead_cut_s"], x["tail_cut_s"], x["skipped"]) for x in items] == [
         (0, 2.0, 1.0, ""), (1, 0.0, 0.0, "자른 곳 없음")]
     c = items[0]["cams"][0]
-    assert c["name"] == "top" and c["src"] == f"/api/datasets/a/b/videos/{CAM}/0/0"
+    assert c["name"] == "top" and c["src"] == f"/api/datasets/a/b/videos/{CAM}/0/0?v=0"
     assert (c["a0"], c["a1"], c["b0"], c["b1"]) == (0.0, 10.0, 2.0, 9.0)
 
 
@@ -54,3 +54,13 @@ def test_no_shared_camera_is_a_clear_message():
 def test_rows_with_missing_video_columns_are_skipped_not_crashing():
     dst = ds([{"episode_index": 0, "length": 70}, ep(1, 50, 10.0, 15.0)])
     assert [x["episode"] for x in build_items("a/b", "a/b_trim", SRC, dst)] == [1]
+
+
+def test_video_urls_carry_each_datasets_rev_and_quote_names():
+    """같은 이름으로 다시 만든 정리본을 브라우저가 옛 영상으로 보여 주지 않게 Studio 화면처럼 판 번호를 붙인다."""
+    src = dict(SRC, rev=111)
+    dst = dict(ds([ep(0, 70, 2.0, 9.0)]), rev=222)
+    (item,) = build_items("a/b c", "a/b c_trim", src, dst)
+    c = item["cams"][0]
+    assert c["src"] == f"/api/datasets/a/b%20c/videos/{CAM}/0/0?v=111"
+    assert c["dst"] == f"/api/datasets/a/b%20c_trim/videos/{CAM}/0/0?v=222"
