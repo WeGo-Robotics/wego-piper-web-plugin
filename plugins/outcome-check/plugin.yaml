@@ -1,0 +1,33 @@
+# 회차 성공 판정 — 지금은 첫 칸(촬영)만 있다. 전후 사진을 짝으로 찍고 정답을 눌러 시험 묶음을 만든다.
+#   카메라(shm, 읽기만) ──▶ outcome-check ──▶ "UI 보기" 창 ──▶ .runtime/cases/{pairs.json, img/}
+#   밖으로 보내지 않는다 — 네트워크를 쓰는 코드도 권한도 없다. 팔도 움직이지 않는다
+name: outcome-check
+version: 0.1.0
+requires: { piper: ">=0.5.20" }   # serve_ui · forwarded_prefix (ui: server)
+title: "회차 성공 판정 (촬영)"
+description: "작업 전후 사진을 짝으로 찍고 정답(옮겨짐·떨어짐·걸침…)을 눌러, 성공 판정 모델을 시험할 사진 묶음을 만든다. 사진은 이 기계에만 저장한다"
+entry: main.py
+python: system
+ui: server
+
+cameras:
+  - { key: watch, label: "카메라 (작업대와 상자가 다 보이는 것)", required: true }
+
+config:
+  - key: tasks
+    kind: text
+    multiline: true
+    default: |-
+      put the red apple in the left box
+      put the yellow apple in the right box
+      pick up the two bolts and put them in the box
+    label: "작업 지시문 (한 줄에 하나, 영어 — 판정 질문을 이 문장으로 만든다)"
+  - { key: goals, kind: text, default: "success=10, dropped=20, edge=15, held=15", label: "종류별 목표 장수 (success·dropped·edge·held·one_of_two·other_box)" }
+
+permissions: []
+
+outputs:
+  state:
+    - { key: camera, label: "카메라" }
+    - { key: saved, label: "저장한 쌍" }
+    - { key: left, label: "남은 목표" }
