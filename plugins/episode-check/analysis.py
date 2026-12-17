@@ -7,7 +7,7 @@
 입력 값의 눈금은 PIPER Studio 의 정규화 눈금이다: 관절 -100..100, 그리퍼 0(닫힘)..100(열림).
 플러그인 SDK 의 `ArmState.joints` 와 데이터셋 `observation.state` 가 같은 눈금이다.
 
-판정 규칙과 근거는 README.md 「점검 항목」 표에 있다. 기준값은 config 로 바꿀 수 있고, 기본값은
+판정 규칙과 근거는 README.md 「판정」 표에 있다. 기준값은 config 로 바꿀 수 있고, 기본값은
 사내 데이터셋 검증으로 맞춘다(DESIGN.md 「검증」).
 """
 
@@ -23,7 +23,7 @@ GOOD, NOTE, CHECK, REDO = "사용 가능", "트리밍 대상", "검토 필요", 
 #   재녹화 필요(편집으로 못 고침: 안 움직임, 안 집음, 크게 헤맴)
 # 트리밍 대상 = 사람 눈에는 괜찮아 보이지만 학습에는 해로운 정지 습관. 카드에만 보이고 알림은 띄우지 않는다.
 #   사람 판정 대조에서 1.6~2초의 시작 전 정지는 사람이 문제로 보지 않았다(DESIGN.md 「검증」).
-#   경고가 너무 잦으면 초보자는 경고를 무시하게 된다 → 가벼운 정지는 참고로 내리고 세션 요약에서 습관으로 묶어 알린다.
+#   경고가 너무 잦으면 초보자는 경고를 무시하게 된다 → 가벼운 정지는 트리밍 대상으로 내리고 세션 요약에서 습관으로 묶어 알린다.
 _RANK = {GOOD: 0, NOTE: 1, CHECK: 2, REDO: 3}
 
 
@@ -36,18 +36,18 @@ class Limits:
     lead_note_s: float = 1.5       # 시작 전 정지가 이보다 길면 트리밍 대상 (정상 데이터셋 90번째 백분위 1.1~1.5초, 실측)
     tail_check_s: float = 3.0      # 끝난 뒤 정지가 이보다 길면 트리밍 대상
     pause_s: float = 1.0           # 동작 중 이보다 긴 멈춤을 "중간 멈춤"으로 센다
-    pause_check_n: int = 2         # 중간 멈춤이 최소 이만큼은 돼야 확인 필요
-    pause_extra_n: int = 2         # 앞 에피소드들의 보통 횟수보다 이만큼 더 멈추면 확인 필요
+    pause_check_n: int = 2         # 중간 멈춤이 최소 이만큼은 돼야 검토 필요
+    pause_extra_n: int = 2         # 앞 에피소드들의 보통 횟수보다 이만큼 더 멈추면 검토 필요
     grip_delta: float = 8.0        # 열린 값에서 이만큼 닫혀야 "닫았다"로 본다 (큰 사과는 85→70~74, 실측)
     end_delta: float = 15.0        # 끝 그리퍼 값이 시작 값과 이만큼 다르면 기록(판정에는 안 씀 — 헛경보가 많았다, DESIGN.md 「검증」)
-    start_pose_check: float = 20.0 # 시작 관절이 앞 에피소드들의 시작 자세(중앙값)와 이만큼 다르면 확인 필요
+    start_pose_check: float = 20.0 # 시작 관절이 앞 에피소드들의 시작 자세(중앙값)와 이만큼 다르면 검토 필요
     expect_grip: bool = True       # 이 작업은 집기가 있다
-    length_check_ratio: float = 1.6  # 동작 시간이 기준의 이 배 이상(또는 1/배 이하)이면 확인 필요
+    length_check_ratio: float = 1.6  # 동작 시간이 기준의 이 배 이상(또는 1/배 이하)이면 검토 필요
     length_redo_ratio: float = 2.5   # 이 배 이상이면 다시 찍기 권장
-    jitter_check_ratio: float = 2.0  # 떨림 지수가 기준의 이 배 이상이면 확인 필요
+    jitter_check_ratio: float = 2.0  # 떨림 지수가 기준의 이 배 이상이면 검토 필요
     min_ref: int = 3               # 비교 기준이 되는 앞 에피소드가 이만큼 쌓여야 길이·떨림을 비교한다
     ref_window: int = 20           # 비교 기준으로 쓰는 최근 에피소드 수 (손에 익어 가는 것을 따라간다)
-    gap_check_s: float = 0.5       # 팔 값이 이보다 오래 끊기면 확인 필요
+    gap_check_s: float = 0.5       # 팔 값이 이보다 오래 끊기면 검토 필요
 
     @classmethod
     def from_config(cls, cfg: dict) -> "Limits":
@@ -209,9 +209,9 @@ def analyze(t, arms: dict, ref: list[dict] | None = None, limits: Limits | None 
 
 
 def admit(res: "Result") -> bool:
-    """비교 기준에 넣을 에피소드인가 — 좋음·참고만 넣는다.
+    """비교 기준에 넣을 에피소드인가 — 사용 가능·트리밍 대상만 넣는다.
 
-    "확인 필요"까지 넣으면 이상한 에피소드가 기준을 끌고 간다(처음 몇 개가 나쁘면 그 뒤 판정이 다 틀어진다).
+    "검토 필요"까지 넣으면 이상한 에피소드가 기준을 끌고 간다(처음 몇 개가 나쁘면 그 뒤 판정이 다 틀어진다).
     """
     return res.verdict in (GOOD, NOTE) and bool(res.metrics.get("active_s"))
 
@@ -286,7 +286,7 @@ def review(metrics: list[dict], lim: Limits | None = None) -> dict[int, list[Fin
     """다시 보기 — 녹화가 끝난 뒤 이번 녹화 전체를 기준으로 상대 항목을 다시 판정한다.
 
     녹화 중에는 "앞 에피소드"만 기준이라, 처음 몇 개가 서툴렀거나 점점 손에 익어 달라졌으면 그때는 못 잡는다.
-    끝난 뒤에는 자기를 뺀 나머지 전부(좋음·참고였던 것)를 기준으로 다시 보고, 그때와 달리 걸리는 것만 돌려준다.
+    끝난 뒤에는 자기를 뺀 나머지 전부(사용 가능·트리밍 대상이었던 것)를 기준으로 다시 보고, 그때와 달리 걸리는 것만 돌려준다.
     돌려주는 것: {metrics 목록의 위치: 새로 걸린 항목}.
     """
     lim = lim or Limits()

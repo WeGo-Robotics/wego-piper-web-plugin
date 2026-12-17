@@ -2,7 +2,7 @@
 """저장된 LeRobot 데이터셋에 녹화 점검(analysis.analyze)을 돌린다 — 기준값 검증용.
 
 플러그인이 녹화 중에 하는 것과 같은 순서로 돈다: 에피소드를 번호 순서대로 하나씩 점검하고,
-"재녹화 필요"이 아닌 에피소드의 측정값을 비교 기준(ref)에 쌓는다.
+"사용 가능"·"트리밍 대상"인 에피소드의 측정값을 비교 기준(ref)에 쌓는다.
 
     (SDK 개발 환경에서) pip install pandas pyarrow
     python tools/check_dataset.py <데이터셋 폴더>... [--csv 결과.csv] [--config '{"lead_check_s": 1.5}']

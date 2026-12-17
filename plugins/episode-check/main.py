@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from analysis import GOOD, Limits, admit, analyze, review  # noqa: E402
 from criteria import NOTE_BASELINE, WHY, table  # noqa: E402
 from tracker import Tracker  # noqa: E402
-from piper_plugin import Plugin  # noqa: E402
+from piper_plugin import Plugin, PluginStop  # noqa: E402
 
 STATUS_EVERY_S = 0.2
 HISTORY_N = 12
@@ -467,14 +467,19 @@ class Main(Plugin):
             r = self.api.post(f"{ds_path(dataset)}/edit", json={
                 "operation": "delete_episodes", "params": {"episode_indices": idx}, "new_repo_id": new_id}, timeout_s=30)
             if not r.ok:
-                why = "녹화나 다른 데이터셋 편집이 도는 중입니다 — 끝난 뒤 다시 누르세요" if r.status == 409 else f"{r.status} {r.detail}"
+                why = r.detail or str(r.status)      # 409 는 녹화·추론·다른 편집과 겹쳤거나 이름이 이미 있을 때 — Studio 가 이유를 준다
                 self.state(clean={"ok": False, "text": f"만들지 못했습니다: {why}"})
                 self.log.warning("지운 사본 요청 거절: %s %s", r.status, r.detail)
                 return
             self.state(clean={"ok": None, "text": f"{new_id} 만드는 중 (에피소드 {len(idx)}개 뺌)"})
             self.log.info("지운 사본 요청: %s → %s, 뺄 것 %s", dataset, new_id, idx)
-            log = self.wait_edit()
-            if log is None:
+            done = self.wait_edit()
+            if done is None:
+                return
+            state, log = done
+            if state == "error":
+                self.state(clean={"ok": False, "text": f"{new_id} 를 만들지 못했습니다 — " + (" / ".join(log[-2:]) or "편집 로그 없음")})
+                self.log.warning("지운 사본 실패: %s", log)
                 return
             out = self.dataset(new_id)
             n_new = int(out.get("total_episodes") or 0) if out else None
@@ -488,21 +493,22 @@ class Main(Plugin):
                 text = f"{new_id} 의 에피소드 수가 맞지 않습니다({n_new}개, 기대 {len(eps) - len(idx)}개) — 쓰지 마세요"
             self.state(clean={"ok": ok, "text": text, "target": new_id})
             self.log.info("지운 사본: %s %s → %s (%s)", dataset, len(eps), n_new, "맞음" if ok else "틀림")
+        except PluginStop:
+            return                                   # 플러그인을 끄는 중 — 편집은 Studio 에서 계속 돈다
         except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
             self.state(clean={"ok": False, "text": f"실패: {str(e)[:300]}"})
             self.log.error("지운 사본 실패: %s", traceback.format_exc())
 
-    def wait_edit(self) -> list[str] | None:
-        """편집 유닛이 끝날 때까지 기다린다 → 마지막 로그 줄. 플러그인을 끄거나 오래 걸리면 None(편집은 Studio 에서 계속 돈다)."""
+    def wait_edit(self) -> tuple[str, list[str]] | None:
+        """편집 유닛이 끝날 때까지 기다린다 → (상태, 마지막 로그 줄). 상태 "error" 는 실패.
+        오래 걸리면 None(편집은 Studio 에서 계속 돈다). 플러그인을 끄면 self.sleep 이 PluginStop 을 던진다."""
         deadline = time.monotonic() + CLEAN_WAIT_S
         while time.monotonic() < deadline:
-            if self.stopping:
-                return None
             r = self.api.get("/api/datasets/edit-status", timeout_s=10)
             st = r.json() if r.ok else None
             if isinstance(st, dict) and not st.get("running"):
-                return [str(x) for x in st.get("log") or []]
-            time.sleep(CLEAN_POLL_S)
+                return str(st.get("state") or ""), [str(x) for x in st.get("log") or []]
+            self.sleep(CLEAN_POLL_S)
         self.state(clean={"ok": False, "text": "사본 만들기가 오래 걸립니다 — Studio 데이터셋 화면에서 확인하세요"})
         return None
 

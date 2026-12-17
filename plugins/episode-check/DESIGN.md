@@ -17,7 +17,8 @@
 | `main.py` | 상태 0.2초 폴링, 팔 30 Hz 수집, 카드·기록·요약 게시, 명령 처리 |
 | `ui/index.html` | 점검 화면 |
 
-수집 화면 카드: 상태 KV 의 `page_card` 로 게시한다. 이를 그리는 기능이 없는 Studio 는 이 키를 무시한다.
+수집 화면 카드: 상태 KV 의 `page_card` 로 게시한다. 이를 그리는 기능이 없는 Studio 는 이 키를 무시한다
+(수집 화면의 플러그인 칸은 WeGo-Robotics/wego-piper-web#9 에서 다룬다).
 
 ## 4. 동작
 1. 녹화 상태가 recording 이 되면 팔 값을 모은다.
