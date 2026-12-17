@@ -53,3 +53,13 @@ def test_a_chosen_source_that_differs_from_the_trim_record_is_warned():
     m = make({"trimmed": "me/x_trim", "source": "me/y"}, sets)
     m.setup()
     assert m.kv["phase"] == "준비됨" and "me/x" in m.kv["warn"] and "주의" in m.kv["detail"]
+
+
+def test_a_gateway_hiccup_is_shown_not_a_crash():
+    """게이트웨이와 연결이 끊겨도 setup 이 죽지 않고 이유를 보여 준다."""
+    m = make({"trimmed": "me/x_trim"}, {})
+    def boom(path, **kw):
+        raise ConnectionResetError("reset")
+    m.api = SimpleNamespace(get=boom)
+    m.setup()
+    assert m.kv["phase"] == "읽기 실패" and m.kv["items"] is None

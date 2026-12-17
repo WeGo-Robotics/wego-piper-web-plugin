@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import http.client
 import sys
 from pathlib import Path
 from urllib.parse import quote
@@ -21,7 +22,10 @@ from compare_core import NotReady, build_items, guess_source  # noqa: E402
 
 class Main(Plugin):
     def _dataset(self, repo_id: str) -> dict:
-        r = self.api.get(f"/api/datasets/{quote(repo_id, safe='/')}", timeout_s=30)
+        try:
+            r = self.api.get(f"/api/datasets/{quote(repo_id, safe='/')}", timeout_s=30)
+        except (OSError, http.client.HTTPException) as e:     # 게이트웨이 연결 끊김·시간 초과 — 플러그인을 죽이지 않고 이유를 보여 준다
+            raise NotReady("읽기 실패", f"{repo_id} 를 읽지 못했습니다 ({e})") from e
         if r.status == 404:
             raise NotReady("데이터셋 없음", f"{repo_id} 를 찾지 못했습니다")
         if not r.ok or not isinstance(r.json(), dict):

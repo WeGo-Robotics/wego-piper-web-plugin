@@ -72,11 +72,14 @@
     $('barA').innerHTML = `<div class="cut" style="left:0;width:${l}%"></div><div class="cut" style="right:0;width:${t}%"></div><div class="head" id="hA"></div>`
     $('barB').innerHTML = `<div class="head" id="hB"></div>`
     $('msg').textContent = it.skipped ? `이 에피소드는 자르지 않았습니다: ${it.skipped}` : ''
+    const mine = it
     A[0].addEventListener('timeupdate', () => {
+      if (it !== mine || !$('hA')) return              // 목록을 비웠거나 다른 에피소드로 바꾼 뒤 늦게 온 알림
       const x = (A[0].currentTime - c.a0) / dur * 100; $('hA').style.left = `${Math.max(0, Math.min(100, x))}%`
       A.slice(1).forEach((v, j) => { const want = it.cams[j + 1].a0 + (A[0].currentTime - c.a0); if (Math.abs(v.currentTime - want) > slack()) v.currentTime = want })
     })
     B[0].addEventListener('timeupdate', () => {
+      if (it !== mine || !$('hB')) return
       const bd = c.b1 - c.b0, x = (B[0].currentTime - c.b0) / bd * 100; $('hB').style.left = `${Math.max(0, Math.min(100, x))}%`
       B.slice(1).forEach((v, j) => { const want = it.cams[j + 1].b0 + (B[0].currentTime - c.b0); if (Math.abs(v.currentTime - want) > slack()) v.currentTime = want })
     })
@@ -97,11 +100,12 @@
     stopAt = aStop
     A.forEach((v, j) => { v.playbackRate = speed; v.currentTime = it.cams[j].a0 + aStart })
     B.forEach((v, j) => { v.playbackRate = speed; v.currentTime = it.cams[j].b0; if (!withB) v.pause() })
-    Promise.all([...A, ...(withB ? B : [])].map((v) => v.play().catch(() => {}))).then(() => requestAnimationFrame(watch))
+    ;[...A, ...(withB ? B : [])].forEach((v) => v.play().catch(() => {}))
+    requestAnimationFrame(watch)                       // 다른 카메라가 버퍼링 중이어도 첫 카메라 기준으로 바로 지켜본다
   }
-  $('play').onclick = () => playFrom(0, null, true)
-  $('cutLead').onclick = () => { $('msg').textContent = `원본 0~${it.lead_cut_s}초: 잘려 나간 시작 구간 (정리본에서는 빠짐)`; playFrom(0, it.cams[0].a0 + it.lead_cut_s, false) }
-  $('cutTail').onclick = () => { const s = it.before_s - it.tail_cut_s; $('msg').textContent = `원본 ${s.toFixed(1)}~${it.before_s}초: 잘려 나간 끝 구간 (정리본에서는 빠짐)`; playFrom(s, it.cams[0].a1, false) }
+  $('play').onclick = () => { if (it) playFrom(0, null, true) }
+  $('cutLead').onclick = () => { if (!it) return; $('msg').textContent = `원본 0~${it.lead_cut_s}초: 잘려 나간 시작 구간 (정리본에서는 빠짐)`; playFrom(0, it.cams[0].a0 + it.lead_cut_s, false) }
+  $('cutTail').onclick = () => { if (!it) return; const s = it.before_s - it.tail_cut_s; $('msg').textContent = `원본 ${s.toFixed(1)}~${it.before_s}초: 잘려 나간 끝 구간 (정리본에서는 빠짐)`; playFrom(s, it.cams[0].a1, false) }
   // 막대 누르기·끌기 → 그 시점으로 이동하고 멈춘다 (원본 막대의 빨간 부분 = 잘려 나간 구간)
   function seekBar(barId, vids, k0, k1, tipId, isA) {
     const bar = $(barId)
@@ -142,14 +146,15 @@
     try {
       const d = await (await fetch(`/api/plugins/${pname}`)).json()
       const kv = d.kv || {}
-      if (d.state !== 'running' || !kv.items) {
+      // 이번 실행이 준비를 마쳤을 때만 채운다 — 다시 시작한 직후에는 끝난 실행의 상태(items)가 잠깐 남아 있다
+      if (d.state !== 'running' || kv.phase !== '준비됨' || !kv.items) {
         loaded = ''; items = []; it = null; [...A, ...B].forEach((v) => v.pause()); A = []; B = []
         $('A').innerHTML = $('B').innerHTML = $('barA').innerHTML = $('barB').innerHTML = $('pick').innerHTML = ''
         $('pair').textContent = $('warn').textContent = ''
-        $('msg').textContent = d.state === 'running' ? (kv.detail || '준비 중') : '꺼짐 — 통합 › 플러그인 › 정리본 비교에서 정리본을 고르고 시작하세요'
+        $('msg').textContent = d.state === 'running' ? ((kv.phase !== 'stopped' && kv.detail) || '준비 중') : '꺼짐 — 통합 › 플러그인 › 정리본 비교에서 정리본을 고르고 시작하세요'
         return
       }
-      const key = JSON.stringify([d.run_id, kv.source, kv.trimmed, kv.items.length])
+      const key = JSON.stringify([d.run_id, kv.source, kv.trimmed, kv.items.length, kv.items[0] && kv.items[0].cams[0].dst])
       if (key === loaded) return
       loaded = key; items = kv.items
       $('pair').textContent = `${kv.source} ↔ ${kv.trimmed}`
