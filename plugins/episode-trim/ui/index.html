@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>정리본 만들기</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e6e8ec; --muted:#9aa1ad; --accent:#3b82f6; --good:#22a06b; --warn:#d99a00; --cut:#d64545; --move:#22a06b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Noto Sans KR",sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:1.05rem; margin:0; }
+  #run { font-size:.8rem; color:var(--muted); }
+  #estop { margin-left:auto; background:#b91c1c; color:#fff; border:0; border-radius:6px; padding:8px 14px; font-weight:700; cursor:pointer; }
+  main { max-width:1200px; margin:0 auto; padding:14px; display:grid; gap:14px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .note { color:var(--muted); font-size:.85rem; }
+  .big { font-size:1.5rem; font-weight:700; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-top:10px; }
+  .kv { background:#11141a; border-radius:8px; padding:10px; }
+  .kv b { display:block; font-size:1.15rem; margin-top:2px; }
+  button { border:1px solid var(--line); background:#232733; color:var(--text); border-radius:6px; padding:7px 12px; cursor:pointer; font-size:.88rem; }
+  button.on { border-color:var(--accent); background:#1c2a44; }
+  button.act { border:0; padding:10px 18px; font-weight:700; background:var(--accent); color:#fff; font-size:1rem; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  tr.sel td { background:#1c2433; }
+  .warn { color:var(--warn); } .ok { color:var(--good); } .man { color:#8ab4ff; }
+  .vids { display:grid; grid-template-columns:2fr 1fr 1fr; gap:6px; }
+  video { width:100%; background:#000; border-radius:6px; display:block; }
+  .tl { position:relative; height:34px; background:#22262f; border-radius:6px; margin-top:10px; cursor:pointer; user-select:none; touch-action:none; }
+  .tl .cut { position:absolute; top:0; bottom:0; background:rgba(214,69,69,.45); pointer-events:none; }
+  .tl .mv { position:absolute; bottom:0; height:6px; background:var(--move); pointer-events:none; }
+  .tl .head { position:absolute; top:0; bottom:0; width:2px; background:#fff; pointer-events:none; }
+  .tl .hd { position:absolute; top:-4px; bottom:-4px; width:12px; margin-left:-6px; background:#f5f5f5; border-radius:3px; cursor:ew-resize; box-shadow:0 0 0 2px #0f1115; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .legend span { margin-right:14px; }
+  .sw { display:inline-block; width:12px; height:12px; border-radius:2px; vertical-align:-1px; margin-right:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>정리본 만들기</h1><span id="run">…</span>
+  <button id="estop" title="긴급 정지">E-STOP</button>
+</header>
+<main>
+  <section class="panel">
+    <div class="row" style="margin-top:0">
+      <b>정리할 데이터셋</b>
+      <select id="dsPick" style="min-width:320px;background:#11141a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px"></select>
+      <span class="note">새 사본 이름</span>
+      <input id="dstName" style="min-width:300px;background:#11141a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px" placeholder="비우면 자동 (원본_trim, 있으면 _2 …)">
+      <button id="load">불러오기</button>
+    </div>
+    <div class="note" style="margin-top:4px">다른 데이터셋도 여기서 바로 고를 수 있습니다. 만든 뒤에도 다시 조정해서 새 이름으로 또 만들 수 있습니다(만든 사본은 지우지 않습니다).</div>
+  </section>
+
+  <section class="panel">
+    <div id="phase" class="big">…</div>
+    <div id="detail" class="note" style="margin-top:6px"></div>
+    <div class="row">
+      <button class="act" id="build" disabled>정리본 만들기</button>
+      <span class="note" id="target"></span>
+    </div>
+  </section>
+
+  <section class="panel" id="sum" style="display:none"></section>
+
+  <section class="panel" id="editor" style="display:none">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <b id="edTitle"></b><span class="note" id="edInfo"></span>
+      <button id="edClose" style="margin-left:auto">닫기</button>
+    </div>
+    <div class="vids" id="edVids" style="margin-top:10px"></div>
+    <div class="tl" id="tl"></div>
+    <div class="note legend" style="margin-top:6px">
+      <span><span class="sw" style="background:rgba(214,69,69,.6)"></span>잘려 나갈 구간</span>
+      <span><span class="sw" style="background:var(--move)"></span>팔이 움직이는 구간</span>
+      <span>흰 손잡이 두 개를 끌어 남길 범위를 정합니다 · 막대를 누르면 그 시점을 봅니다</span>
+    </div>
+    <div class="row">
+      <span id="edPos" class="note" style="min-width:220px"></span>
+      <button id="pKeep">▶ 남길 범위 재생</button>
+      <button id="pLead">잘릴 시작 구간 재생</button>
+      <button id="pTail">잘릴 끝 구간 재생</button>
+      <button class="sp" data-s="1">1배</button><button class="sp on" data-s="2">2배</button>
+    </div>
+    <div class="row">
+      <button id="noLead">시작은 자르지 않기</button>
+      <button id="noTail">끝은 자르지 않기</button>
+      <button id="toAuto">자동값으로 되돌리기</button>
+      <button class="act" id="save" style="margin-left:auto">이 범위로 저장</button>
+    </div>
+    <div id="edWarn" class="warn" style="margin-top:8px"></div>
+  </section>
+
+  <section class="panel" id="eps" style="display:none"></section>
+
+  <section class="panel">
+    <div style="font-weight:600;margin-bottom:6px">무엇을 하나</div>
+    <div class="note">
+      녹화 시작 직후 가만히 서 있던 구간과 작업을 마친 뒤 서 있던 구간을 자동으로 잘라 낸 <b>새 사본</b>을 만듭니다. 원본은 바뀌지 않습니다.
+      출발 직전·멈춘 직후 0.5초는 남기고, 두 팔과 그리퍼의 상태와 명령이 <b>모두</b> 멈춘 프레임만 정지로 봅니다. 중간 멈춤은 건드리지 않습니다.
+      잘릴 구간 안에 작은 움직임이 남았거나 3초 넘게 잘리는 에피소드는 <b>확인 권장</b>으로 표시합니다 — 그것만 열어 보고 필요하면 범위를 직접 바꾸세요.
+      사본은 Studio 가 만들고, 범위를 직접 바꾼 에피소드는 사본의 자르기 기록 메모에 남습니다. 영상은 다시 만들지 않아 남는 장면은 원본과 픽셀까지 같습니다.
+    </div>
+  </section>
+</main>
+<script>
+  // ⚠ alert·confirm 금지 — heartbeat 가 멈춰 녹화·추론이 강제 종료된다 (플러그인 가이드 §7)
+  const name = location.pathname.split('/')[2] || 'episode-trim'
+  const $ = (id) => document.getElementById(id)
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+  const cmd = (n, args = {}) => fetch(`/api/plugins/${name}/command`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: n, args }) })
+  let kvLast = '', busy = false, filter = 'review', P = null, ed = null, speed = 2, vids = [], stopAt = null
+
+  // ── 목록 ──
+  function renderPreview(kv) {
+    P = kv.preview
+    if (!P) return
+    const s = P.summary, fps = s.fps
+    $('sum').style.display = 'block'
+    $('sum').innerHTML = `<div style="font-weight:600">미리보기 — ${esc(kv.source)}</div>
+      <div class="grid">
+        <div class="kv">에피소드<b>${esc(s.episodes)}개</b></div>
+        <div class="kv">프레임<b>${esc(s.frames_before)} → ${esc(s.frames_after)}</b><span class="note">−${esc(s.removed_pct)}%</span></div>
+        <div class="kv">시작에서 자르는 길이<b>중앙값 ${esc(s.lead_cut_s_median)}초</b></div>
+        <div class="kv">끝에서 자르는 길이<b>중앙값 ${esc(s.tail_cut_s_median)}초</b></div>
+        <div class="kv">확인 권장<b class="warn">${esc(s.review.length)}개</b></div>
+        <div class="kv">직접 조정<b class="man">${esc(s.manual.length)}개</b></div>
+      </div>
+      ${kv.result ? `<div class="${kv.result.verify.ok ? 'ok' : 'warn'}" style="margin-top:10px">만들었습니다: <b>${esc(kv.result.target)}</b> · ${esc(kv.result.seconds)}초 · 확인: ${esc(kv.result.verify.text)}${kv.result.verify.ok ? '' : ' — 쓰지 마세요'}</div>
+        ${kv.result.verify.ok ? `<div class="row"><b>학습에 쓰기</b>
+          <button id="goTrain">학습 화면 열기</button><button id="copyName">이름 복사</button>
+          <span class="note">학습 화면의 데이터셋 선택에서 <b>${esc(kv.result.target)}</b> 를 고르면 됩니다. 카메라·관절 구성은 원본과 같아 다른 설정은 그대로 둡니다.</span></div>` : ''}` : ''}`
+    const list = P.episodes.filter((e) => filter === 'all' || (filter === 'review' ? e.review.length : e.manual))
+    $('eps').style.display = 'block'
+    $('eps').innerHTML = `<div class="row" style="margin-top:0">
+        <b>에피소드</b>
+        <button class="fl ${filter === 'review' ? 'on' : ''}" data-f="review">확인 권장만 (${s.review.length})</button>
+        <button class="fl ${filter === 'manual' ? 'on' : ''}" data-f="manual">직접 조정한 것 (${s.manual.length})</button>
+        <button class="fl ${filter === 'all' ? 'on' : ''}" data-f="all">전체 (${s.episodes})</button>
+        ${s.manual.length ? '<button id="clearAll" style="margin-left:auto">직접 조정 모두 되돌리기</button>' : ''}
+      </div>
+      <table style="margin-top:8px"><thead><tr><th>에피소드</th><th>길이(초)</th><th>시작 자름</th><th>끝 자름</th><th>상태</th><th></th></tr></thead><tbody>
+      ${list.length ? list.map((e) => `<tr class="${ed && ed.episode === e.episode ? 'sel' : ''}"><td>${e.episode + 1}</td><td>${(e.before / fps).toFixed(1)} → ${(e.after / fps).toFixed(1)}</td>
+        <td>${e.lead_cut_s}초</td><td>${e.tail_cut_s}초</td>
+        <td>${e.manual ? '<span class="man">직접 조정</span> ' : ''}${e.review.length ? `<span class="warn">확인 권장 · ${esc(e.review.join(' · '))}</span>` : (e.manual ? '' : '<span class="note">자동</span>')}
+            ${e.manual && e.manual.warnings.length ? `<div class="warn">${esc(e.manual.warnings.join(' · '))}</div>` : ''}</td>
+        <td><button class="open" data-ep="${e.episode}">열기</button></td></tr>`).join('')
+        : `<tr><td colspan="6" class="note">${filter === 'review' ? '확인 권장인 에피소드가 없습니다 — 그대로 만들면 됩니다' : '없음'}</td></tr>`}
+      </tbody></table>`
+    document.querySelectorAll('.fl').forEach((b) => b.onclick = () => { filter = b.dataset.f; renderPreview({ ...kv }) })
+    document.querySelectorAll('.open').forEach((b) => b.onclick = () => openEditor(+b.dataset.ep))
+    const gt = $('goTrain'); if (gt) gt.onclick = () => window.open('/training', '_blank')
+    const cn = $('copyName'); if (cn) cn.onclick = async () => { try { await navigator.clipboard.writeText(kv.result.target); cn.textContent = '복사됨' } catch { cn.textContent = kv.result.target } }
+    const ca = $('clearAll'); if (ca) ca.onclick = () => cmd('clear_manual', { episode: null })
+    if (ed) { const cur = P.episodes.find((x) => x.episode === ed.episode); if (cur && !ed.dirty) { ed.first = cur.first_kept; ed.last = cur.last_kept; ed.e = cur; drawTL() } }
+  }
+
+  // ── 편집기 ──
+  function openEditor(ep) {
+    const e = P.episodes.find((x) => x.episode === ep); if (!e) return
+    ed = { episode: ep, e, first: e.first_kept, last: e.last_kept, dirty: false }
+    $('editor').style.display = 'block'
+    $('edTitle').textContent = `에피소드 ${ep + 1}`
+    $('edInfo').textContent = e.review.length ? `확인 권장: ${e.review.join(' · ')}` : (e.manual ? '직접 조정됨' : '자동')
+    $('edVids').innerHTML = e.cams.length ? e.cams.map((c, j) => `<video id="ev${j}" muted playsinline preload="auto" src="${esc(c.url)}"></video>`).join('')
+      : '<div class="note">이 에피소드는 영상 위치를 읽지 못했습니다 — 막대로 범위만 정할 수 있습니다</div>'
+    vids = e.cams.map((_, j) => $('ev' + j))
+    vids.forEach((v, j) => { v.playbackRate = speed; v.addEventListener('loadedmetadata', () => { if (ed && ed.e === e) seekFrame(ed.first) }) })
+    if (vids[0]) vids[0].addEventListener('timeupdate', () => {
+      if (!ed || ed.e !== e) return                    // 닫았거나 다른 에피소드를 연 뒤 늦게 온 알림
+      setHead(curFrame())
+      // 카메라끼리 어긋나면 맞춘다 — 빠르게 볼수록 허용 폭을 넓혀 계속 다시 맞추느라 끊기지 않게 한다
+      vids.slice(1).forEach((v, j) => { const want = e.cams[j + 1].t0 + (vids[0].currentTime - e.cams[0].t0); if (Math.abs(v.currentTime - want) > 0.1 * Math.max(2.5, speed)) v.currentTime = want })
+    })
+    drawTL(); $('editor').scrollIntoView({ behavior: 'smooth' })
+    renderPreview({ preview: P, source: '', result: null, ...lastKv })
+  }
+  const N = () => ed.e.before
+  const curFrame = () => Math.round((vids[0].currentTime - ed.e.cams[0].t0) * P.summary.fps)
+  // 멈출 곳은 화면을 그릴 때마다 본다 — timeupdate(약 0.25초 간격)로만 보면 2·4배에서 같은 영상 파일의 다음 에피소드까지 넘어간다
+  function watchStop() {
+    if (stopAt === null || !ed || !vids[0] || vids[0].paused) return
+    if (curFrame() >= stopAt) { vids.forEach((v) => v.pause()); stopAt = null; return }
+    requestAnimationFrame(watchStop)
+  }
+  function seekFrame(f) { const fps = P.summary.fps; vids.forEach((v, j) => { v.pause(); v.currentTime = ed.e.cams[j].t0 + f / fps }); setHead(f) }
+  // 막대 위치(0~1). 손잡이는 남길 첫 프레임의 왼쪽 끝(first/N)과 남길 마지막 프레임의 오른쪽 끝((last+1)/N)에 그린다
+  const posOf = (ev) => { const r = $('tl').getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) }
+  function setHead(f) {
+    const h = $('tl').querySelector('.head'); if (h) h.style.left = `${100 * f / N()}%`
+    const fps = P.summary.fps, inKeep = f >= ed.first && f <= ed.last
+    $('edPos').textContent = `${(f / fps).toFixed(1)}초 — ${inKeep ? '남는 구간' : '잘려 나갈 구간'}`
+  }
+  function drawTL() {
+    if (!ed) return
+    const n = N(), fps = P.summary.fps, pc = (f) => `${100 * f / n}%`
+    $('tl').innerHTML = `<div class="cut" style="left:0;width:${pc(ed.first)}"></div><div class="cut" style="left:${pc(ed.last + 1)};right:0"></div>
+      ${ed.e.moving.map(([a, b]) => `<div class="mv" style="left:${pc(a)};width:${pc(b - a)}"></div>`).join('')}
+      <div class="head"></div><div class="hd" id="hA" style="left:${pc(ed.first)}" title="남길 시작"></div><div class="hd" id="hB" style="left:${pc(ed.last + 1)}" title="남길 끝"></div>`
+    // 움직이는 프레임을 자르는지 바로 알린다 (만들 때도 같은 경고가 기록에 남는다)
+    const cutMoving = ed.e.moving.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, ed.first) - a) + Math.max(0, b - Math.max(a, ed.last + 1)), 0)
+    const warn = []
+    if (cutMoving) warn.push(`움직이는 프레임 ${cutMoving}개(${(cutMoving / fps).toFixed(1)}초)를 자릅니다 — 동작이 잘려 나갑니다`)
+    if ((ed.last - ed.first + 1) / fps < 1) warn.push('남는 길이가 1초보다 짧습니다')
+    $('edWarn').textContent = warn.join(' · ')
+    $('edInfo').textContent = `남길 범위 ${(ed.first / fps).toFixed(1)}~${((ed.last + 1) / fps).toFixed(1)}초 · 시작 −${(ed.first / fps).toFixed(1)}초, 끝 −${((n - 1 - ed.last) / fps).toFixed(1)}초${ed.dirty ? ' · 저장 안 됨' : ''}`
+  }
+  // 막대: 손잡이 끌기 → 범위, 빈 곳 누르기 → 그 시점 보기
+  let drag = null
+  $('tl').addEventListener('pointerdown', (ev) => {
+    if (!ed) return
+    drag = ev.target.id === 'hA' ? 'A' : ev.target.id === 'hB' ? 'B' : 'seek'
+    $('tl').setPointerCapture(ev.pointerId)
+    if (drag === 'seek') move(posOf(ev))                 // 손잡이는 누르기만 하면 그대로 — 끌어야 바뀐다
+  })
+  $('tl').addEventListener('pointermove', (ev) => { if (drag) move(posOf(ev)) })
+  $('tl').addEventListener('pointerup', () => { drag = null })
+  function move(x) {
+    const n = N()
+    if (drag === 'A') { const f = Math.min(Math.round(x * n), ed.last - 1); if (f !== ed.first) { ed.first = f; ed.dirty = true; drawTL() } seekFrame(ed.first) }
+    else if (drag === 'B') { const f = Math.max(Math.round(x * n) - 1, ed.first + 1); if (f !== ed.last) { ed.last = f; ed.dirty = true; drawTL() } seekFrame(ed.last) }
+    else seekFrame(Math.min(n - 1, Math.floor(x * n)))
+  }
+  function play(a, b) {
+    if (!vids.length) return
+    stopAt = b; seekFrame(a)
+    vids.forEach((v) => { v.playbackRate = speed; v.play().catch(() => {}) })
+    requestAnimationFrame(watchStop)                    // 다른 카메라가 버퍼링 중이어도 첫 카메라 기준으로 바로 지켜본다
+  }
+  $('pKeep').onclick = () => play(ed.first, ed.last)
+  $('pLead').onclick = () => play(0, ed.first)
+  $('pTail').onclick = () => play(ed.last, N() - 1)
+  document.querySelectorAll('.sp').forEach((b) => b.onclick = () => { speed = +b.dataset.s; document.querySelectorAll('.sp').forEach((x) => x.classList.toggle('on', x === b)); vids.forEach((v) => v.playbackRate = speed) })
+  $('noLead').onclick = () => { ed.first = 0; ed.dirty = true; drawTL(); seekFrame(0) }
+  $('noTail').onclick = () => { ed.last = N() - 1; ed.dirty = true; drawTL(); seekFrame(ed.last) }
+  $('toAuto').onclick = async () => {
+    // 저장하지 않고 끈 범위도 함께 되돌린다 — 직접 정했던 에피소드면 그때의 자동값, 아니면 지금 자동값
+    const auto = ed.e.manual ? ed.e.manual.auto : { first: ed.e.first_kept, last: ed.e.last_kept }
+    ed.first = auto.first; ed.last = auto.last; ed.dirty = false; drawTL(); seekFrame(ed.first)
+    if (ed.e.manual) await cmd('clear_manual', { episode: ed.episode })
+  }
+  $('save').onclick = async () => { ed.dirty = false; await cmd('set_manual', { episode: ed.episode, first: ed.first, last: ed.last }); drawTL() }
+  $('edClose').onclick = () => { $('editor').style.display = 'none'; vids.forEach((v) => v.pause()); ed = null; renderPreview(lastKv) }
+
+  // ── 상태 ──
+  let lastKv = {}
+  function render(d) {
+    const kv = d.kv || {}; lastKv = kv
+    $('run').textContent = d.state === 'running' ? '켜짐' : '꺼짐 — 통합 › 플러그인 › 정리본 만들기에서 데이터셋을 고르고 시작하세요'
+    $('phase').textContent = kv.phase || (d.state === 'running' ? '준비 중' : '꺼짐')
+    $('detail').textContent = kv.detail || ''
+    $('target').textContent = kv.target ? `새 사본 이름: ${kv.target}` : ''
+    // 미리보기가 있으면 누를 수 있다 — 거절(만들지 못함)·실패·확인 필요 뒤에도 다시 누른다. 읽는 중·만드는 중만 막는다
+    const ready = d.state === 'running' && !!kv.preview && kv.phase !== '미리보기 중' && kv.phase !== '만드는 중'
+    $('build').disabled = !ready || busy
+    $('build').textContent = kv.result ? '조정한 대로 새 이름으로 다시 만들기' : '정리본 만들기'
+    if (document.activeElement !== $('dstName') && !dsDirty) $('dstName').value = kv.target || ''
+    if (kv.source && $('dsPick').value !== kv.source && !dsDirty) $('dsPick').value = kv.source
+    const key = JSON.stringify([kv.preview && kv.preview.summary, kv.preview && kv.preview.episodes.map((e) => [e.first_kept, e.last_kept, !!e.manual]), kv.result])
+    if (key !== kvLast) { kvLast = key; renderPreview(kv) }
+  }
+  // 데이터셋 목록 — Studio 의 데이터셋 목록(로컬 녹화본). 이미 자른 사본과 델타·구운 사본은 자를 수 없어 뺀다
+  let dsDirty = false
+  fetch('/api/datasets').then((r) => r.json()).then((list) => {
+    const loc = list.filter((d) => d.source === 'lerobot' && !d.trim && !d.delta && !d.baked).sort((a, b) => a.id.localeCompare(b.id))
+    $('dsPick').innerHTML = '<option value="">— 데이터셋 선택 —</option>' + loc.map((d) => `<option value="${esc(d.id)}">${esc(d.id)} · ${esc(d.total_episodes)}개</option>`).join('')
+    if (lastKv.source) $('dsPick').value = lastKv.source
+  }).catch(() => {})
+  $('dsPick').onchange = () => { dsDirty = true; $('dstName').value = '' }
+  $('dstName').oninput = () => { dsDirty = true }
+  $('load').onclick = async () => {
+    if (ed) $('edClose').click()
+    dsDirty = false
+    await cmd('select', { source: $('dsPick').value, name: $('dstName').value.trim() })
+  }
+  $('build').onclick = async () => { busy = true; $('build').disabled = true; try { await cmd('build') } finally { setTimeout(() => { busy = false }, 3000) } }
+  $('estop').onclick = () => fetch('/api/estop/trigger', { method: 'POST' })
+  const tick = async () => { try { render(await (await fetch(`/api/plugins/${name}`)).json()) } catch { $('run').textContent = '게이트웨이 응답 없음' } }
+  tick(); setInterval(tick, 1000)
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# 정리본 만들기 — 데이터셋의 시작·끝 정지 구간을 잘라 낸 새 사본을 만든다. 원본은 바뀌지 않는다.
+#   미리보기(에피소드별로 몇 초 잘리는지, GET /api/datasets) → [정리본 만들기] → 남길 범위만 POST /api/datasets/{id}/trim
+#   (사본·검증은 Studio 가 한다). 규칙·근거는 DESIGN.md
+name: episode-trim
+version: 0.3.3
+title: "정리본 만들기"
+description: "녹화 점검에서 '트리밍 대상'으로 나온 시작·끝 정지 구간을 잘라 낸 새 데이터셋 사본을 만든다. 남길 범위를 정해 Studio 의 자르기에 넘기며, 원본은 그대로이고 영상은 다시 만들지 않는다"
+entry: main.py
+python: system
+ui: ui/
+
+config:
+  - { key: source, kind: dataset, default: "", label: "정리할 데이터셋 (원본은 바뀌지 않는다)" }
+  - { key: suffix, kind: text, default: "_trim", label: "새 사본 이름 끝에 붙일 말 (예: apple → apple_trim)" }
+  - { key: keep_s, kind: number, default: 0.5, min: 0.1, max: 3, step: 0.1, label: "출발 직전·멈춘 직후 남길 정지 길이(초)" }
+  - { key: still_speed, kind: number, default: 4.5, min: 0.5, max: 30, step: 0.5, label: "정지로 볼 변화 속도(눈금/초) — 상태·명령의 모든 값이 이보다 느리면 정지" }
+  - { key: min_move_s, kind: number, default: 0.2, min: 0.05, max: 2, step: 0.05, label: "움직임으로 볼 최소 지속 시간(초) — 잡음 한 프레임은 무시" }
+
+permissions:
+  - datasets.read      # 데이터셋 정보·프레임별 상태와 명령(미리보기), 만들기 진행 상태
+  - datasets.write     # POST /api/datasets/{id}/trim — 남길 범위만 넘긴다. 녹화·다른 편집과 겹치면 Studio 가 막는다
+
+commands: [build, set_manual, clear_manual, select]
+
+resources: { gpu: false, heartbeat: false }
+
+outputs:
+  state:
+    - { key: phase, label: "단계" }
+    - { key: detail, label: "내용" }
+
+requires:
+  piper: ">=0.5.29"
