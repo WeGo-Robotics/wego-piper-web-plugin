@@ -1,8 +1,9 @@
 # 녹화 점검 — 녹화가 끝날 때마다 그 에피소드를 점검해 판정 카드로 알려 준다.
 #   녹화 상태(GET /api/recording/status) + 팔 상태(공유 메모리, 읽기만) → analysis.py → 카드(ui/)
 #   [다시 찍기] 는 리셋 시간 안에만 → POST /api/recording/rerecord (main.py 머리말)
+#   [지운 사본 만들기] 는 녹화가 끝난 뒤 → POST /api/datasets/{id}/edit (사본만, 원본은 그대로)
 name: episode-check
-version: 0.8.3
+version: 0.8.4
 title: "녹화 점검"
 description: "녹화가 끝날 때마다 시작 전 정지·중간 멈춤·그리퍼·길이·떨림을 점검해 '사용 가능 / 트리밍 대상 / 검토 필요 / 재녹화 필요'와 이유를 보여 준다. 재녹화는 편집으로 못 고치는 것에만 권하고, 고를지는 사람이 정한다"
 entry: main.py
@@ -32,6 +33,8 @@ config:
 permissions:
   - recording.read      # GET /api/recording/status — 언제 에피소드가 시작·끝나는가
   - recording.control   # POST /api/recording/rerecord — [다시 찍기] (사람이 누를 때만)
+  - datasets.read       # GET /api/datasets, /api/datasets/{id}, /api/datasets/edit-status — 사본 만들기 전 길이 대조·결과 확인
+  - datasets.write      # POST /api/datasets/{id}/edit — 지울 목록을 뺀 사본(<이름>_clean). 사람이 누를 때만
 
 commands: [rerecord, reset_ref, mark, clean]
 
@@ -40,7 +43,7 @@ resources:
   heartbeat: false
 
 requires:
-  piper: ">=0.5.28"
+  piper: ">=0.5.29"
 
 outputs:
   state:
@@ -48,6 +51,3 @@ outputs:
     - { key: detail, label: "내용" }
     - { key: rec_phase, label: "녹화 단계" }
     - { key: rec_episode, label: "에피소드" }
-
-requires:
-  piper: ">=0.5.28"

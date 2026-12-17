@@ -12,11 +12,15 @@
 4. 사람이 [다시 찍기] 를 누르면 `POST /api/recording/rerecord` 를 부른다. LeRobot 은 리셋 시간이 끝난
    **뒤에** 에피소드를 저장하므로, 리셋 시간 안에 누르면 그 에피소드는 저장되지 않고 다시 찍는다
    (lerobot_record.py: reset 루프 → rerecord_episode 면 clear_episode_buffer → 아니면 save_episode).
+5. 녹화가 끝난 뒤 사람이 [지운 사본 만들기] 를 누르면, 지울 목록에 넣은 에피소드를 뺀 **사본**(`<이름>_clean`)을
+   Studio 의 데이터셋 편집으로 만든다. 에피소드 표는 `GET /api/datasets/{id}`(`datasets.read`)로 읽어 이번 녹화와
+   길이가 맞는지 먼저 확인하고, 사본은 `POST /api/datasets/{id}/edit` 의 `delete_episodes` + `new_repo_id`
+   (`datasets.write`)로 만든다. 녹화·다른 편집과 겹치면 Studio 가 막는다(409).
 
 ## 하지 않는 일
 
-- 에피소드를 지우거나 자르지 않는다. 판정은 권장일 뿐이고 결정은 사람이 한다.
-- 저장된 데이터셋 파일을 읽지 않는다(플러그인 권한 밖). 녹화 중에 읽은 팔 값만 쓴다.
+- 원본 데이터셋을 바꾸지 않는다. 판정은 권장일 뿐이고, 지울지는 사람이 정한다.
+- 데이터셋 폴더를 직접 열지 않는다. 데이터셋은 Studio API 로만 읽고 만든다.
 
 ## 기록
 
@@ -27,12 +31,12 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 import sys
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 
@@ -68,26 +72,13 @@ def live_arm_ifaces() -> list[str]:
         return []
 
 
-LEROBOT_ROOT = Path(os.environ.get("HF_HOME", "/data/hf")) / "lerobot"
 CLEAN_TOL_S = 1.5      # 점검이 잰 길이와 데이터셋 길이의 허용 차 (점검은 녹화 상태를 0.2초마다 본다)
+CLEAN_WAIT_S = 1800    # 사본 만들기를 기다리는 최대 시간
+CLEAN_POLL_S = 2.0
 
 
-def recent_datasets(n: int = 8) -> list[str]:
-    """최근에 바뀐 로컬 데이터셋 — 녹화 상태에 데이터셋 이름이 없어 화면에서 고르게 한다(맨 앞이 방금 녹화한 것일 가능성이 크다)."""
-    try:
-        infos = sorted(LEROBOT_ROOT.glob("*/*/meta/info.json"), key=lambda f: f.stat().st_mtime, reverse=True)
-    except OSError:
-        return []
-    return [f"{f.parents[2].name}/{f.parents[1].name}" for f in infos[:n]]
-
-
-def free_name(base: str) -> str:
-    if not (LEROBOT_ROOT / base).exists():
-        return base
-    i = 2
-    while (LEROBOT_ROOT / f"{base}_{i}").exists():
-        i += 1
-    return f"{base}_{i}"
+def ds_path(repo_id: str) -> str:
+    return f"/api/datasets/{quote(repo_id, safe='/')}"
 
 
 def ep_no(ep) -> str:
@@ -334,7 +325,7 @@ class Main(Plugin):
         rv = review([x["metrics"] for x in kept], self.limits)
         self.summary["review"] = [{"episode": kept[i]["episode"], "text": new[0].text, "code": new[0].code}
                                   for i, new in sorted(rv.items())][:10]
-        self.summary["datasets"] = recent_datasets()
+        self.summary["datasets"] = self.recent_datasets()
         self.state(summary=self.summary, marked=self.marked_list())
         self.log.info("녹화 요약: %s", self.summary)
 
@@ -397,13 +388,44 @@ class Main(Plugin):
                    detail=f"에피소드 {ep_no(ep)}: " + ("지울 목록에 넣었습니다" if row["marked"] else "지울 목록에서 뺐습니다"))
         self.publish()
 
+    def recent_datasets(self, n: int = 8) -> list[str]:
+        """최근에 바뀐 데이터셋 — 녹화 상태에 데이터셋 이름이 없어 화면에서 고르게 한다(맨 앞이 방금 녹화한 것일 가능성이 크다).
+        `GET /api/datasets` 는 바뀐 시각이 최근인 것부터 준다."""
+        try:
+            r = self.api.get("/api/datasets", timeout_s=30)
+        except Exception as e:  # noqa: BLE001 — 목록이 없어도 점검은 계속한다
+            self.log.warning("데이터셋 목록 실패: %s", e)
+            return []
+        rows = r.json() if r.ok else None
+        if isinstance(rows, dict):
+            rows = rows.get("datasets")
+        if not isinstance(rows, list):
+            self.log.warning("데이터셋 목록 실패: %s %s", r.status, r.detail)
+            return []
+        return [str(d["id"]) for d in rows if isinstance(d, dict) and d.get("id")][:n]
+
+    def dataset(self, repo_id: str) -> dict | None:
+        """데이터셋 정보. 없으면 None, 읽지 못하면 RuntimeError."""
+        r = self.api.get(ds_path(repo_id), timeout_s=30)
+        if r.status == 404:
+            return None
+        if not r.ok or not isinstance(r.json(), dict):
+            raise RuntimeError(f"{repo_id} 를 읽지 못했습니다 ({r.status} {r.detail})")
+        return r.json()
+
+    def free_name(self, base: str) -> str:
+        name, i = base, 2
+        while self.dataset(name) is not None:
+            name, i = f"{base}_{i}", i + 1
+        return name
+
     def start_clean(self, dataset: str):
         if self.worker and self.worker.is_alive():
             return
         if self.summary is None:
             self.state(clean={"ok": False, "text": "녹화가 끝난 뒤에 만들 수 있습니다"})
             return
-        if not dataset or not (LEROBOT_ROOT / dataset / "meta" / "info.json").exists():
+        if not dataset:
             self.state(clean={"ok": False, "text": "데이터셋을 고르세요"})
             return
         self.worker = threading.Thread(target=self.run_clean, args=(dataset,), name="clean", daemon=True)
@@ -411,49 +433,78 @@ class Main(Plugin):
 
     def run_clean(self, dataset: str):
         """이번 녹화에서 저장된 에피소드 = 그 데이터셋의 마지막 N개(다시 찍은 것은 저장되지 않는다).
-        순서대로 짝짓고 길이가 맞는지 확인한 뒤에만 지운다 — 맞지 않으면 아무것도 하지 않는다."""
+        순서대로 짝짓고 길이가 맞는지 확인한 뒤에만 사본을 만든다 — 맞지 않으면 아무것도 하지 않는다.
+        만드는 것은 Studio 의 편집 유닛이다. 플러그인은 부르고 기다린 뒤 결과를 확인만 한다."""
         try:
-            import pandas as pd
             kept = [x for x in self.session if not x.get("rerecorded")]
             marked = [i for i, x in enumerate(kept) if x.get("marked")]
             if not marked:
                 self.state(clean={"ok": False, "text": "지울 목록이 비어 있습니다"})
                 return
-            root = LEROBOT_ROOT / dataset
-            info = json.loads((root / "meta" / "info.json").read_text())
-            fps = float(info["fps"])
-            eps = pd.concat([pd.read_parquet(f) for f in sorted((root / "meta" / "episodes").rglob("*.parquet"))])
-            eps = eps.sort_values("episode_index")
-            if len(eps) < len(kept):
+            info = self.dataset(dataset)
+            if info is None:
+                self.state(clean={"ok": False, "text": f"{dataset} 를 찾지 못했습니다"})
+                return
+            fps = float(info.get("fps") or 0)
+            eps = sorted((e for e in info.get("episodes") or [] if isinstance(e, dict) and "episode_index" in e),
+                         key=lambda e: int(e["episode_index"]))
+            if fps <= 0 or len(eps) < len(kept):
                 self.state(clean={"ok": False, "text": f"{dataset} 의 에피소드({len(eps)}개)가 이번 녹화({len(kept)}개)보다 적습니다 — 다른 데이터셋입니다"})
                 return
-            tail = eps.iloc[len(eps) - len(kept):]
+            tail = eps[len(eps) - len(kept):]
             bad = []
-            for x, (_, r) in zip(kept, tail.iterrows()):
+            for x, r in zip(kept, tail):
                 if x.get("duration_s") is None:
                     continue
-                d = float(r["length"]) / fps
+                d = float(r.get("length") or 0) / fps
                 if abs(d - x["duration_s"]) > CLEAN_TOL_S:
                     bad.append(f"에피소드 {ep_no(x['episode'])}: 점검 {x['duration_s']:.1f}초 / 데이터셋 {d:.1f}초")
             if bad:
-                self.state(clean={"ok": False, "text": f"{dataset} 의 마지막 {len(kept)}개가 이번 녹화와 길이가 다릅니다 — 지우지 않았습니다. " + "; ".join(bad[:3])})
+                self.state(clean={"ok": False, "text": f"{dataset} 의 마지막 {len(kept)}개가 이번 녹화와 길이가 다릅니다 — 만들지 않았습니다. " + "; ".join(bad[:3])})
                 return
-            idx = [int(tail.iloc[i]["episode_index"]) for i in marked]
-            new_id = free_name(f"{dataset}_clean")
+            idx = [int(tail[i]["episode_index"]) for i in marked]
+            new_id = self.free_name(f"{dataset}_clean")
+            r = self.api.post(f"{ds_path(dataset)}/edit", json={
+                "operation": "delete_episodes", "params": {"episode_indices": idx}, "new_repo_id": new_id}, timeout_s=30)
+            if not r.ok:
+                why = "녹화나 다른 데이터셋 편집이 도는 중입니다 — 끝난 뒤 다시 누르세요" if r.status == 409 else f"{r.status} {r.detail}"
+                self.state(clean={"ok": False, "text": f"만들지 못했습니다: {why}"})
+                self.log.warning("지운 사본 요청 거절: %s %s", r.status, r.detail)
+                return
             self.state(clean={"ok": None, "text": f"{new_id} 만드는 중 (에피소드 {len(idx)}개 뺌)"})
-            from lerobot.datasets.dataset_tools import delete_episodes
-            from lerobot.datasets.lerobot_dataset import LeRobotDataset
-            src = LeRobotDataset(dataset, root=root)
-            out = delete_episodes(src, idx, output_dir=LEROBOT_ROOT / new_id, repo_id=new_id)
-            n_new = out.meta.total_episodes
+            self.log.info("지운 사본 요청: %s → %s, 뺄 것 %s", dataset, new_id, idx)
+            log = self.wait_edit()
+            if log is None:
+                return
+            out = self.dataset(new_id)
+            n_new = int(out.get("total_episodes") or 0) if out else None
             ok = n_new == len(eps) - len(idx)
-            text = (f"{new_id} 를 만들었습니다 — {len(eps)}개 → {n_new}개 (뺀 것: 데이터셋 번호 {', '.join(str(i) for i in idx)}). "
-                    f"원본은 그대로입니다" if ok else f"{new_id} 의 에피소드 수가 맞지 않습니다({n_new}) — 쓰지 마세요")
+            if out is None:
+                text = f"{new_id} 가 만들어지지 않았습니다 — " + (" / ".join(log[-2:]) or "편집 로그 없음")
+            elif ok:
+                text = (f"{new_id} 를 만들었습니다 — {len(eps)}개 → {n_new}개 (뺀 것: 데이터셋 번호 {', '.join(str(i) for i in idx)}). "
+                        f"원본은 그대로입니다")
+            else:
+                text = f"{new_id} 의 에피소드 수가 맞지 않습니다({n_new}개, 기대 {len(eps) - len(idx)}개) — 쓰지 마세요"
             self.state(clean={"ok": ok, "text": text, "target": new_id})
-            self.log.info("지운 사본: %s %s → %s, 뺀 것 %s", dataset, len(eps), n_new, idx)
+            self.log.info("지운 사본: %s %s → %s (%s)", dataset, len(eps), n_new, "맞음" if ok else "틀림")
         except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다
             self.state(clean={"ok": False, "text": f"실패: {str(e)[:300]}"})
             self.log.error("지운 사본 실패: %s", traceback.format_exc())
+
+    def wait_edit(self) -> list[str] | None:
+        """편집 유닛이 끝날 때까지 기다린다 → 마지막 로그 줄. 플러그인을 끄거나 오래 걸리면 None(편집은 Studio 에서 계속 돈다)."""
+        deadline = time.monotonic() + CLEAN_WAIT_S
+        while time.monotonic() < deadline:
+            if self.stopping:
+                return None
+            r = self.api.get("/api/datasets/edit-status", timeout_s=10)
+            st = r.json() if r.ok else None
+            if isinstance(st, dict) and not st.get("running"):
+                return [str(x) for x in st.get("log") or []]
+            time.sleep(CLEAN_POLL_S)
+        self.state(clean={"ok": False, "text": "사본 만들기가 오래 걸립니다 — Studio 데이터셋 화면에서 확인하세요"})
+        return None
 
     # ── 출력 ──
 
@@ -464,7 +515,7 @@ class Main(Plugin):
 
     def page_card(self) -> dict | None:
         """판정 카드(kv.page_card). 점검 화면의 카드와 [작은 창]이 이것을 그린다.
-        Studio 에 수집 화면 칸이 생기면 같은 데이터를 그대로 쓸 수 있다. 그 기능이 없는 Studio 는 이 키를 무시한다."""
+        Studio 수집 화면에 플러그인 카드 칸이 있으면 그 칸도 같은 데이터를 그린다. 그 칸이 없는 Studio 는 이 키를 무시한다."""
         c = self.card
         if not c:
             return None
