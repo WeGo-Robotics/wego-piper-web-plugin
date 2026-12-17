@@ -1,72 +1,57 @@
 #!/usr/bin/env python3
-"""episode-compare (정리본 비교) — 정리본의 meta/trim_report.json 으로 원본을 찾고, 에피소드별 영상 구간을 화면에 넘긴다.
+"""episode-compare (정리본 비교) — 정리본과 원본의 에피소드 표를 Studio API 로 읽어, 에피소드별 영상 구간을 화면에 넘긴다.
 
-영상은 Studio 의 데이터셋 영상 경로(GET /api/datasets/<id>/videos/<cam>/<chunk>/<file>, 구간 요청 지원)로 화면이 직접 받는다.
-플러그인은 두 데이터셋의 에피소드 표만 읽고 쓰지 않는다.
+- 읽는 곳: `GET /api/datasets/{id}` (권한 `datasets.read`). 데이터셋 폴더를 직접 열지 않고, 아무것도 쓰지 않는다.
+- 원본: 설정 `source` 에 고른 것. 비우면 정리본의 `trim.source`(자르기 표식), 그것도 없으면 이름에서 `_trim` 을 뗀 것.
+- 잘린 양: 정리본의 `trim.episodes`(에피소드별 `lead_cut`·`tail_cut`)가 있으면 그대로 쓰고, 없으면 두 에피소드 표에서 센다.
+  앞 = (정리본 영상 시작 시각 − 원본 영상 시작 시각) × fps, 뒤 = 원본 길이 − 정리본 길이 − 앞.
+- 영상은 화면이 Studio 의 데이터셋 영상 경로(`/api/datasets/{id}/videos/{cam}/{chunk}/{file}`, 구간 요청 지원)로 직접 받는다.
 """
 
 from __future__ import annotations
 
-import json
-import os
 import sys
 from pathlib import Path
-
-import pandas as pd
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from piper_plugin import Plugin  # noqa: E402
-
-LEROBOT_ROOT = Path(os.environ.get("HF_HOME", "/data/hf")) / "lerobot"
-
-
-def episodes(root: Path) -> pd.DataFrame:
-    return pd.concat([pd.read_parquet(f) for f in sorted((root / "meta" / "episodes").rglob("*.parquet"))]).set_index("episode_index")
-
-
-def build_items(src_id: str, dst_id: str, rep: dict) -> list[dict]:
-    src, dst = LEROBOT_ROOT / src_id, LEROBOT_ROOT / dst_id
-    info = json.loads((src / "meta" / "info.json").read_text())
-    cams = [k for k, v in info["features"].items() if v.get("dtype") == "video"]
-    fps = float(rep["summary"]["fps"])
-    ea, eb = episodes(src), episodes(dst)
-    out = []
-    for ep_s, r in rep["episodes"].items():
-        ep = int(ep_s)
-        row = []
-        for c in cams:
-            ch, fi = int(ea.loc[ep, f"videos/{c}/chunk_index"]), int(ea.loc[ep, f"videos/{c}/file_index"])
-            dch, dfi = int(eb.loc[ep, f"videos/{c}/chunk_index"]), int(eb.loc[ep, f"videos/{c}/file_index"])
-            row.append({"name": c.split(".")[-1],
-                        "src": f"/api/datasets/{src_id}/videos/{c}/{ch}/{fi}",
-                        "dst": f"/api/datasets/{dst_id}/videos/{c}/{dch}/{dfi}",
-                        "a0": float(ea.loc[ep, f"videos/{c}/from_timestamp"]), "a1": float(ea.loc[ep, f"videos/{c}/to_timestamp"]),
-                        "b0": float(eb.loc[ep, f"videos/{c}/from_timestamp"]), "b1": float(eb.loc[ep, f"videos/{c}/to_timestamp"])})
-        out.append({"episode": ep, "lead_cut_s": r["lead_cut_s"], "tail_cut_s": r["tail_cut_s"],
-                    "before_s": round(r["before"] / fps, 2), "after_s": round(r["after"] / fps, 2),
-                    "skipped": r["skipped"], "cams": row})
-    return out
+from compare_core import NotReady, build_items, guess_source  # noqa: E402
 
 
 class Main(Plugin):
+    def _dataset(self, repo_id: str) -> dict:
+        r = self.api.get(f"/api/datasets/{quote(repo_id, safe='/')}", timeout_s=30)
+        if r.status == 404:
+            raise NotReady("데이터셋 없음", f"{repo_id} 를 찾지 못했습니다")
+        if not r.ok or not isinstance(r.json(), dict):
+            raise NotReady("읽기 실패", f"{repo_id} 를 읽지 못했습니다 ({r.status} {r.detail})")
+        return r.json()
+
     def setup(self):
+        try:
+            self._prepare()
+        except NotReady as e:
+            self.state(phase=e.phase, detail=e.detail, items=None)
+            self.log.warning("%s: %s", e.phase, e.detail)
+
+    def _prepare(self) -> None:
         dst_id = str(self.config.get("trimmed") or "").strip()
         if not dst_id:
-            self.state(phase="데이터셋을 고르세요", detail="설정 탭에서 정리본 데이터셋을 고른 뒤 다시 시작하세요", items=None)
-            return
-        rep_path = LEROBOT_ROOT / dst_id / "meta" / "trim_report.json"
-        if not rep_path.exists():
-            self.state(phase="정리본이 아님", detail=f"{dst_id} 에 trim_report.json 이 없습니다 — 정리본 만들기로 만든 데이터셋을 고르세요", items=None)
-            return
-        rep = json.loads(rep_path.read_text())
-        src_id = str(Path(rep["source"]).relative_to(LEROBOT_ROOT)) if rep["source"].startswith(str(LEROBOT_ROOT)) else ""
-        if not src_id or not (LEROBOT_ROOT / src_id / "meta" / "info.json").exists():
-            self.state(phase="원본 없음", detail=f"원본 {rep['source']} 을 찾지 못했습니다", items=None)
-            return
-        items = build_items(src_id, dst_id, rep)
-        s = rep["summary"]
-        self.state(phase="준비됨", source=src_id, trimmed=dst_id, items=items, summary=s,
-                   detail=f"{src_id} ↔ {dst_id} · 에피소드 {len(items)}개 · 프레임 −{s['removed_pct']}%")
+            raise NotReady("데이터셋을 고르세요", "설정 탭에서 정리본 데이터셋을 고른 뒤 다시 시작하세요")
+        dst = self._dataset(dst_id)
+        src_id = str(self.config.get("source") or "").strip() or guess_source(dst_id, dst)
+        if not src_id:
+            raise NotReady("원본을 고르세요", f"{dst_id} 의 원본을 알 수 없습니다 — 설정 탭에서 원본 데이터셋을 고르세요")
+        if src_id == dst_id:
+            raise NotReady("원본을 고르세요", "원본과 정리본이 같은 데이터셋입니다")
+        src = self._dataset(src_id)
+        items = build_items(src_id, dst_id, src, dst)
+        if not items:
+            raise NotReady("비교할 것 없음", f"{src_id} 와 {dst_id} 에 함께 있는 에피소드가 없습니다")
+        cut = sum(1 for x in items if not x["skipped"])
+        self.state(phase="준비됨", source=src_id, trimmed=dst_id, items=items,
+                   detail=f"{src_id} ↔ {dst_id} · 에피소드 {len(items)}개 중 {cut}개 잘림")
         self.log.info("비교 준비: %s ↔ %s (%d개)", src_id, dst_id, len(items))
 
     def loop(self):

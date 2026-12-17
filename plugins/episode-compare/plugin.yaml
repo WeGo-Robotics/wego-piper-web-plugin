@@ -1,16 +1,17 @@
-# 정리본 비교 — 원본과 정리본(episode-trim 결과)을 나란히 재생하고, 잘려 나간 구간만 따로 재생한다. 두 데이터셋 모두 읽기만 한다.
+# 정리본 비교 — 원본과 정리본(자른 사본)을 나란히 재생하고, 잘려 나간 구간만 따로 재생한다. 두 데이터셋 모두 Studio API 로 읽기만 한다.
 name: episode-compare
-version: 0.1.1
+version: 0.1.2
 title: "정리본 비교"
-description: "정리본 만들기로 만든 사본과 원본을 에피소드별로 나란히 재생한다. 잘려 나간 구간만 따로 재생하거나 진행 막대를 눌러 그 시점을 볼 수 있다"
+description: "자른 사본(정리본)과 원본을 에피소드별로 나란히 재생한다. 잘려 나간 구간만 따로 재생하거나 진행 막대를 눌러 그 시점을 볼 수 있다"
 entry: main.py
 python: system
 ui: ui/
 
 config:
-  - { key: trimmed, kind: dataset, default: "", label: "정리본 데이터셋 (정리본 만들기로 만든 것 — 원본은 자동으로 찾는다)" }
+  - { key: trimmed, kind: dataset, default: "", label: "정리본 데이터셋 (자른 사본)" }
+  - { key: source, kind: dataset, default: "", label: "원본 데이터셋 (비우면 정리본의 자르기 기록, 없으면 이름에서 _trim 을 뗀 것)" }
 
-permissions: []
+permissions: [datasets.read]
 
 resources: { gpu: false, heartbeat: false }
 
@@ -20,4 +21,4 @@ outputs:
     - { key: detail, label: "내용" }
 
 requires:
-  piper: ">=0.5.28"
+  piper: ">=0.5.29"
