@@ -20,6 +20,7 @@ It never modifies the platform source.
 | Plugin | What it does |
 |---|---|
 | [defm-probe](plugins/defm-probe/) | Feeds RealSense depth into DeFM, a depth-pretrained encoder, and shows feature PCA and click similarity side by side with ImageNet ResNet18 (depth grayscale and color). A sanity check before putting depth into a policy. |
+| [episode-check](plugins/episode-check/) | Checks each episode right after it is recorded and shows a verdict (usable / trim / review / re-record) with the reason. |
 | [episode-trim](plugins/episode-trim/) | Makes a new copy of a dataset with the idle stretch before and after each episode cut off. The original is left untouched. |
 | [record-setup](plugins/record-setup/) | Compares the current follower arm pose with a saved start pose joint by joint, so each recording starts from the same pose. It never moves the arm. |
 
