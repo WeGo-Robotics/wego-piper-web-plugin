@@ -176,7 +176,7 @@ def analyze(episodes: dict[int, tuple[np.ndarray, np.ndarray]], fps: float, p: T
             manual: dict | None = None) -> tuple[dict, dict[int, TrimPlan]]:
     """미리보기 — 에피소드마다 얼마나 잘리는지. episodes: {에피소드: (상태[N, D], 명령[N, D])}.
 
-    manual: {에피소드: [남길 첫 프레임, 남길 마지막 프레임]} — 사람이 바꾼 범위. 자동값은 계획에 함께 남는다.
+    manual: {에피소드: [남길 첫 프레임, 남길 마지막 프레임(, 그때 에피소드 길이)]} — 사람이 바꾼 범위. 자동값은 계획에 함께 남는다.
     """
     plans: dict[int, TrimPlan] = {}
     for ep, (st, ac) in sorted(episodes.items()):

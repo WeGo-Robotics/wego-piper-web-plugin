@@ -104,8 +104,29 @@ def test_build_again_after_the_name_was_taken_picks_a_new_name(tmp_path, monkeyp
 
 def test_manual_ranges_of_episodes_whose_length_changed_are_dropped(tmp_path):
     m = make(FakeApi({}), tmp_path)
+    m.detail = {"fps": 10, "episodes": [{"episode_index": i} for i in (0, 1, 4)]}
     m.episodes = {0: (np.zeros((10, 1)), np.zeros((10, 1))), 1: (np.zeros((8, 1)), np.zeros((8, 1)))}
-    m.manual = {0: [1, 8, 10], 1: [0, 7, 9], 2: [0, 3, 4], 3: [1, 2]}
+    m.manual = {0: [1, 8, 10], 1: [0, 7, 9], 2: [0, 3, 4], 3: [1, 2], 4: [0, 5, 9]}
     m.drop_stale_manual()
-    assert m.manual == {0: [1, 8, 10]}       # 1: 길이 다름, 2·3: 없는 에피소드
+    assert m.manual == {0: [1, 8, 10], 4: [0, 5, 9]}   # 1: 길이 다름, 2·3: 데이터셋에 없음, 4: 아직 안 읽음 → 둔다
     assert m.manual_path.exists()
+
+
+def test_stopping_while_reading_keeps_saved_manual_ranges(tmp_path):
+    """미리보기를 읽다가 끄면 일부만 읽은 것으로 직접 조정 값을 정리하지 않는다 — 저장해 둔 값이 지워지면 안 된다."""
+    detail = {"fps": 10, "features": {}, "episodes": [{"episode_index": i} for i in range(4)]}
+    api = FakeApi({"GET /api/datasets/me/apple_trim": [Resp(404)], "GET /api/datasets/me/apple": [Resp(200, detail)]})
+    m = make(api, tmp_path)
+    m._stopping = False
+    m.env = SimpleNamespace(runtime_dir=str(tmp_path))
+    saved = tmp_path / "manual-me__apple.json"
+    saved.write_text('{"0": [3, 20, 30], "3": [2, 25, 30]}')
+
+    def read_then_stop(detail):
+        m._stopping = True                   # 에피소드 0 을 읽은 뒤 [정지]
+        return {0: (np.zeros((30, 1)), np.zeros((30, 1)))}
+
+    m.read_episodes = read_then_stop
+    m.select("me/apple")
+    assert saved.read_text() == '{"0": [3, 20, 30], "3": [2, 25, 30]}'
+    assert m.kv.get("phase") != "미리보기 끝"

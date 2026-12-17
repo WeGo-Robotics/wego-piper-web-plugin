@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import sys
@@ -29,6 +30,7 @@ from dataset_api import image_cams, state_action, video_refs  # noqa: E402
 from trim_core import TrimParams, analyze, trim_ranges  # noqa: E402
 
 REPO_ID = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+NET_ERRORS = (OSError, http.client.HTTPException)   # 게이트웨이 연결 끊김·시간 초과·응답이 중간에 끊김
 BUILD_WAIT_S = 1800
 POLL_S = 2.0
 
@@ -101,6 +103,8 @@ class Main(Plugin):
             self.state(phase="미리보기 실패", detail=str(e)[:300])
             self.log.error("읽기 실패: %s", traceback.format_exc())
             return
+        if self.stopping:
+            return                                   # 읽다가 끄는 중 — 일부만 읽은 것으로 미리보기·직접 조정 정리를 하지 않는다
         self.preview()
 
     def free_name(self, src_id: str) -> str:
@@ -131,7 +135,7 @@ class Main(Plugin):
             return False
         try:
             self.detail = self.dataset(self.src_id)
-        except (RuntimeError, OSError) as e:          # OSError: 게이트웨이 연결 끊김·시간 초과
+        except (RuntimeError, *NET_ERRORS) as e:
             self.state(phase="읽기 실패", detail=str(e)[:300])
             return False
         if self.detail is None:
@@ -145,8 +149,9 @@ class Main(Plugin):
     def drop_stale_manual(self):
         """직접 정한 범위는 [첫, 끝, 그때 에피소드 길이] 로 남긴다. 길이가 바뀌었거나 없는 에피소드면
         (데이터셋에서 에피소드를 지워 번호가 당겨진 경우 등) 엉뚱한 에피소드에 붙지 않게 버린다."""
+        listed = {int(e["episode_index"]) for e in (self.detail or {}).get("episodes") or [] if "episode_index" in e}
         stale = [ep for ep, v in self.manual.items()
-                 if ep not in self.episodes or (len(v) > 2 and int(v[2]) != len(self.episodes[ep][0]))]
+                 if ep not in listed or (ep in self.episodes and len(v) > 2 and int(v[2]) != len(self.episodes[ep][0]))]
         if stale:
             for ep in stale:
                 self.manual.pop(ep, None)
@@ -189,7 +194,7 @@ class Main(Plugin):
             new = str(args.get("name") or "").strip()
             try:
                 bad = bool(new) and not self.valid_name(new)
-            except (RuntimeError, OSError) as e:
+            except (RuntimeError, *NET_ERRORS) as e:
                 self.state(detail=f"이름을 확인하지 못했습니다: {e}"[:300])
                 return
             if bad:
@@ -206,7 +211,7 @@ class Main(Plugin):
             taken = name == "build" and self.dataset(self.dst_id) is not None
             if (self.result and name in ("set_manual", "clear_manual", "build")) or taken:
                 self.dst_id = self.free_name(self.src_id)
-        except (RuntimeError, OSError) as e:
+        except (RuntimeError, *NET_ERRORS) as e:
             self.state(detail=f"Studio 에서 데이터셋을 읽지 못했습니다: {e}"[:300])
             return
         if self.result and name in ("set_manual", "clear_manual", "build"):
@@ -254,7 +259,7 @@ class Main(Plugin):
             try:
                 r = self.api.post(f"{ds_path(self.src_id)}/trim", timeout_s=60,
                                   json={"ranges": ranges, "note": self.note(), "new_repo_id": self.dst_id})
-            except OSError as e:
+            except NET_ERRORS as e:
                 # 응답을 못 받았다 — 요청이 Studio 에 닿았을 수도 있으니 편집이 끝나길 기다린 뒤 사본이 있는지로 판단한다
                 self.log.warning("자르기 요청 응답 없음: %s", e)
                 r = None
@@ -269,7 +274,7 @@ class Main(Plugin):
             if done is None:
                 return
             state, log = done
-            if r is None and self.dataset(self.dst_id) is None:
+            if state != "error" and r is None and self.dataset(self.dst_id) is None:
                 self.state(phase="만들지 못함", detail="Studio 의 응답을 받지 못했고 새 사본도 없습니다 — 연결을 확인하고 다시 누르세요")
                 return
             if state == "error":
@@ -307,7 +312,7 @@ class Main(Plugin):
             try:
                 r = self.api.get("/api/datasets/edit-status", timeout_s=10)
                 st = r.json() if r.ok else None
-            except OSError:                          # 게이트웨이를 다시 켜는 중 등 — 자르기는 Studio 에서 계속 돈다
+            except NET_ERRORS:                       # 게이트웨이를 다시 켜는 중 등 — 자르기는 Studio 에서 계속 돈다
                 st = None
             if isinstance(st, dict) and not st.get("running"):
                 return str(st.get("state") or ""), [str(x) for x in st.get("log") or []]

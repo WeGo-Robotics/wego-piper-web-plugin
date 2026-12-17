@@ -170,8 +170,9 @@
     $('edVids').innerHTML = e.cams.length ? e.cams.map((c, j) => `<video id="ev${j}" muted playsinline preload="auto" src="${esc(c.url)}"></video>`).join('')
       : '<div class="note">이 에피소드는 영상 위치를 읽지 못했습니다 — 막대로 범위만 정할 수 있습니다</div>'
     vids = e.cams.map((_, j) => $('ev' + j))
-    vids.forEach((v, j) => { v.playbackRate = speed; v.addEventListener('loadedmetadata', () => seekFrame(ed.first)) })
+    vids.forEach((v, j) => { v.playbackRate = speed; v.addEventListener('loadedmetadata', () => { if (ed && ed.e === e) seekFrame(ed.first) }) })
     if (vids[0]) vids[0].addEventListener('timeupdate', () => {
+      if (!ed || ed.e !== e) return                    // 닫았거나 다른 에피소드를 연 뒤 늦게 온 알림
       setHead(curFrame())
       // 카메라끼리 어긋나면 맞춘다 — 빠르게 볼수록 허용 폭을 넓혀 계속 다시 맞추느라 끊기지 않게 한다
       vids.slice(1).forEach((v, j) => { const want = e.cams[j + 1].t0 + (vids[0].currentTime - e.cams[0].t0); if (Math.abs(v.currentTime - want) > 0.1 * Math.max(2.5, speed)) v.currentTime = want })
@@ -228,7 +229,8 @@
   function play(a, b) {
     if (!vids.length) return
     stopAt = b; seekFrame(a)
-    Promise.all(vids.map((v) => { v.playbackRate = speed; return v.play().catch(() => {}) })).then(() => requestAnimationFrame(watchStop))
+    vids.forEach((v) => { v.playbackRate = speed; v.play().catch(() => {}) })
+    requestAnimationFrame(watchStop)                    // 다른 카메라가 버퍼링 중이어도 첫 카메라 기준으로 바로 지켜본다
   }
   $('pKeep').onclick = () => play(ed.first, ed.last)
   $('pLead').onclick = () => play(0, ed.first)
