@@ -1,0 +1,53 @@
+# 녹화 점검 — 녹화가 끝날 때마다 그 에피소드를 점검해 판정 카드로 알려 준다.
+#   녹화 상태(GET /api/recording/status) + 팔 상태(공유 메모리, 읽기만) → analysis.py → 카드(ui/)
+#   [다시 찍기] 는 리셋 시간 안에만 → POST /api/recording/rerecord (main.py 머리말)
+#   [지운 사본 만들기] 는 녹화가 끝난 뒤 → POST /api/datasets/{id}/edit (사본만, 원본은 그대로)
+name: episode-check
+version: 0.8.4
+title: "녹화 점검"
+description: "녹화가 끝날 때마다 시작 전 정지·중간 멈춤·그리퍼·길이·떨림을 점검해 '사용 가능 / 트리밍 대상 / 검토 필요 / 재녹화 필요'와 이유를 보여 준다. 재녹화는 편집으로 못 고치는 것에만 권하고, 고를지는 사람이 정한다"
+entry: main.py
+python: system
+ui: ui/
+
+arms:
+  # 비워 두면 자동 — 녹화가 시작될 때 살아 있는 팔을 전부 읽는다 (main.py 머리말)
+  - { key: left, label: "녹화하는 팔 1 (비워 두면 자동)", required: false }
+  - { key: right, label: "녹화하는 팔 2 (양팔일 때, 비워 두면 자동)", required: false }
+
+config:
+  - { key: expect_grip, kind: bool, default: true, label: "집기가 있는 작업이다 (그리퍼가 안 닫히면 재녹화 필요)" }
+  - { key: lead_note_s, kind: number, default: 1.5, min: 0.2, max: 10, step: 0.1, label: "시작 전 정지 — 이보다 길면 트리밍 대상(알림 없음, 초)" }
+  - { key: tail_check_s, kind: number, default: 3.0, min: 0.5, max: 20, step: 0.5, label: "끝난 뒤 정지 — 이보다 길면 트리밍 대상(알림 없음, 초)" }
+  - { key: pause_s, kind: number, default: 1.0, min: 0.3, max: 10, step: 0.1, label: "중간 멈춤으로 셀 정지 길이(초)" }
+  - { key: pause_extra_n, kind: number, default: 2, min: 1, max: 20, step: 1, label: "중간 멈춤이 앞 에피소드들의 보통 횟수보다 이만큼 많으면 트리밍 대상(번)" }
+  - { key: length_check_ratio, kind: number, default: 1.6, min: 1.1, max: 5, step: 0.1, label: "동작 시간이 앞 에피소드들의 이 배 이상이면 검토 필요" }
+  - { key: length_redo_ratio, kind: number, default: 2.5, min: 1.2, max: 10, step: 0.1, label: "동작 시간이 앞 에피소드들의 이 배 이상이면 재녹화 필요" }
+  - { key: jitter_check_ratio, kind: number, default: 2.0, min: 1.1, max: 10, step: 0.1, label: "떨림이 앞 에피소드들의 이 배 이상이면 검토 필요" }
+  - { key: min_ref, kind: number, default: 3, min: 1, max: 50, step: 1, label: "길이·떨림 비교를 시작할 에피소드 수" }
+  - { key: move_speed, kind: number, default: 3.0, min: 0.5, max: 30, step: 0.5, label: "움직임으로 볼 관절 속도(정규화 눈금/초)" }
+  - { key: grip_delta, kind: number, default: 8, min: 3, max: 80, step: 1, label: "열린 값에서 이만큼 닫혀야 '집었다'로 본다(0~100 눈금)" }
+  - { key: start_pose_check, kind: number, default: 20, min: 5, max: 100, step: 1, label: "시작 자세가 앞 에피소드들과 이만큼 다르면 검토 필요(관절 눈금 -100~100)" }
+  - { key: sample_hz, kind: number, default: 30, min: 5, max: 100, step: 1, label: "팔 값을 읽는 주기(Hz)" }
+
+permissions:
+  - recording.read      # GET /api/recording/status — 언제 에피소드가 시작·끝나는가
+  - recording.control   # POST /api/recording/rerecord — [다시 찍기] (사람이 누를 때만)
+  - datasets.read       # GET /api/datasets, /api/datasets/{id}, /api/datasets/edit-status — 사본 만들기 전 길이 대조·결과 확인
+  - datasets.write      # POST /api/datasets/{id}/edit — 지울 목록을 뺀 사본(<이름>_clean). 사람이 누를 때만
+
+commands: [rerecord, reset_ref, mark, clean]
+
+resources:
+  gpu: false
+  heartbeat: false
+
+requires:
+  piper: ">=0.5.29"
+
+outputs:
+  state:
+    - { key: phase, label: "단계" }
+    - { key: detail, label: "내용" }
+    - { key: rec_phase, label: "녹화 단계" }
+    - { key: rec_episode, label: "에피소드" }
