@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
+from urllib.parse import quote
 
 import numpy as np
 
@@ -36,14 +37,16 @@ def state_action(bundle_zip: bytes) -> tuple[np.ndarray, np.ndarray]:
 
 
 def video_refs(dataset_id: str, detail: dict) -> dict[int, list[dict]]:
-    """에피소드별 카메라 영상 위치 — 화면은 Studio 의 데이터셋 영상 경로로 직접 받는다."""
+    """에피소드별 카메라 영상 위치 — 화면은 Studio 의 데이터셋 영상 경로로 직접 받는다.
+    주소 끝의 `?v=<rev>` 는 Studio 화면과 같은 판 번호다 — 영상을 다시 쓴 뒤 브라우저가 옛 바이트를 쓰지 않게 한다."""
     cams = [k for k, v in (detail.get("features") or {}).items() if isinstance(v, dict) and v.get("dtype") == "video"]
+    base, rev = f"/api/datasets/{quote(dataset_id, safe='/')}/videos", quote(str(detail.get("rev") or 0))
     out: dict[int, list[dict]] = {}
     for r in detail.get("episodes") or []:
         try:
             out[int(r["episode_index"])] = [{
                 "name": c.split(".")[-1],
-                "url": f"/api/datasets/{dataset_id}/videos/{c}/{int(r[f'videos/{c}/chunk_index'])}/{int(r[f'videos/{c}/file_index'])}",
+                "url": f"{base}/{quote(c)}/{int(r[f'videos/{c}/chunk_index'])}/{int(r[f'videos/{c}/file_index'])}?v={rev}",
                 "t0": float(r[f"videos/{c}/from_timestamp"])} for c in cams]
         except (KeyError, TypeError, ValueError):
             continue

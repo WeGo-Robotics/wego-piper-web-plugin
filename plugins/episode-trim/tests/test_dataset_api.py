@@ -48,6 +48,18 @@ def test_video_refs_and_image_cams():
                       "videos/observation.images.wrist/from_timestamp": 4.0}],
     }
     refs = video_refs("me/apple", detail)
-    assert refs[3][0] == {"name": "top", "url": "/api/datasets/me/apple/videos/observation.images.top/0/1", "t0": 12.5}
+    assert refs[3][0] == {"name": "top", "url": "/api/datasets/me/apple/videos/observation.images.top/0/1?v=0", "t0": 12.5}
     assert refs[3][1]["t0"] == 4.0
     assert image_cams(detail) == ["top", "wrist"]
+
+
+def test_video_refs_carry_the_rev_and_quote_the_name():
+    """영상을 다시 쓴 뒤 브라우저가 옛 바이트를 쓰지 않게 Studio 화면처럼 판 번호를 붙이고, 이름의 특수 문자는 주소에 맞게 바꾼다."""
+    detail = {"rev": 1712345678901234567,
+              "features": {"observation.images.top": {"dtype": "video"}},
+              "episodes": [{"episode_index": 0, "videos/observation.images.top/chunk_index": 0,
+                            "videos/observation.images.top/file_index": 0, "videos/observation.images.top/from_timestamp": 0.0},
+                           {"episode_index": 1}]}
+    refs = video_refs("me/apple #2", detail)
+    assert refs[0][0]["url"] == "/api/datasets/me/apple%20%232/videos/observation.images.top/0/0?v=1712345678901234567"
+    assert 1 not in refs                     # 영상 열이 없는 줄은 건너뛴다 — 화면은 영상 없이 연다

@@ -167,20 +167,29 @@
     $('editor').style.display = 'block'
     $('edTitle').textContent = `에피소드 ${ep + 1}`
     $('edInfo').textContent = e.review.length ? `확인 권장: ${e.review.join(' · ')}` : (e.manual ? '직접 조정됨' : '자동')
-    $('edVids').innerHTML = e.cams.map((c, j) => `<video id="ev${j}" muted playsinline preload="auto" src="${c.url}"></video>`).join('')
+    $('edVids').innerHTML = e.cams.length ? e.cams.map((c, j) => `<video id="ev${j}" muted playsinline preload="auto" src="${esc(c.url)}"></video>`).join('')
+      : '<div class="note">이 에피소드는 영상 위치를 읽지 못했습니다 — 막대로 범위만 정할 수 있습니다</div>'
     vids = e.cams.map((_, j) => $('ev' + j))
     vids.forEach((v, j) => { v.playbackRate = speed; v.addEventListener('loadedmetadata', () => seekFrame(ed.first)) })
-    vids[0].addEventListener('timeupdate', () => {
-      const f = Math.round((vids[0].currentTime - e.cams[0].t0) * P.summary.fps)
-      setHead(f)
-      if (stopAt !== null && f >= stopAt) { vids.forEach((v) => v.pause()); stopAt = null }
-      vids.slice(1).forEach((v, j) => { const want = e.cams[j + 1].t0 + (vids[0].currentTime - e.cams[0].t0); if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want })
+    if (vids[0]) vids[0].addEventListener('timeupdate', () => {
+      setHead(curFrame())
+      // 카메라끼리 어긋나면 맞춘다 — 빠르게 볼수록 허용 폭을 넓혀 계속 다시 맞추느라 끊기지 않게 한다
+      vids.slice(1).forEach((v, j) => { const want = e.cams[j + 1].t0 + (vids[0].currentTime - e.cams[0].t0); if (Math.abs(v.currentTime - want) > 0.1 * Math.max(2.5, speed)) v.currentTime = want })
     })
     drawTL(); $('editor').scrollIntoView({ behavior: 'smooth' })
     renderPreview({ preview: P, source: '', result: null, ...lastKv })
   }
   const N = () => ed.e.before
+  const curFrame = () => Math.round((vids[0].currentTime - ed.e.cams[0].t0) * P.summary.fps)
+  // 멈출 곳은 화면을 그릴 때마다 본다 — timeupdate(약 0.25초 간격)로만 보면 2·4배에서 같은 영상 파일의 다음 에피소드까지 넘어간다
+  function watchStop() {
+    if (stopAt === null || !ed || !vids[0] || vids[0].paused) return
+    if (curFrame() >= stopAt) { vids.forEach((v) => v.pause()); stopAt = null; return }
+    requestAnimationFrame(watchStop)
+  }
   function seekFrame(f) { const fps = P.summary.fps; vids.forEach((v, j) => { v.pause(); v.currentTime = ed.e.cams[j].t0 + f / fps }); setHead(f) }
+  // 막대 위치(0~1). 손잡이는 남길 첫 프레임의 왼쪽 끝(first/N)과 남길 마지막 프레임의 오른쪽 끝((last+1)/N)에 그린다
+  const posOf = (ev) => { const r = $('tl').getBoundingClientRect(); return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) }
   function setHead(f) {
     const h = $('tl').querySelector('.head'); if (h) h.style.left = `${100 * f / N()}%`
     const fps = P.summary.fps, inKeep = f >= ed.first && f <= ed.last
@@ -204,25 +213,35 @@
   let drag = null
   $('tl').addEventListener('pointerdown', (ev) => {
     if (!ed) return
-    const r = $('tl').getBoundingClientRect(), f = Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * (N() - 1))
     drag = ev.target.id === 'hA' ? 'A' : ev.target.id === 'hB' ? 'B' : 'seek'
-    $('tl').setPointerCapture(ev.pointerId); move(f)
+    $('tl').setPointerCapture(ev.pointerId)
+    if (drag === 'seek') move(posOf(ev))                 // 손잡이는 누르기만 하면 그대로 — 끌어야 바뀐다
   })
-  $('tl').addEventListener('pointermove', (ev) => { if (!drag) return; const r = $('tl').getBoundingClientRect(); move(Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * (N() - 1))) })
+  $('tl').addEventListener('pointermove', (ev) => { if (drag) move(posOf(ev)) })
   $('tl').addEventListener('pointerup', () => { drag = null })
-  function move(f) {
-    if (drag === 'A') { ed.first = Math.min(f, ed.last - 1); ed.dirty = true; drawTL(); seekFrame(ed.first) }
-    else if (drag === 'B') { ed.last = Math.max(f, ed.first + 1); ed.dirty = true; drawTL(); seekFrame(ed.last) }
-    else seekFrame(f)
+  function move(x) {
+    const n = N()
+    if (drag === 'A') { const f = Math.min(Math.round(x * n), ed.last - 1); if (f !== ed.first) { ed.first = f; ed.dirty = true; drawTL() } seekFrame(ed.first) }
+    else if (drag === 'B') { const f = Math.max(Math.round(x * n) - 1, ed.first + 1); if (f !== ed.last) { ed.last = f; ed.dirty = true; drawTL() } seekFrame(ed.last) }
+    else seekFrame(Math.min(n - 1, Math.floor(x * n)))
   }
-  function play(a, b) { stopAt = b; seekFrame(a); vids.forEach((v) => { v.playbackRate = speed; v.play().catch(() => {}) }) }
+  function play(a, b) {
+    if (!vids.length) return
+    stopAt = b; seekFrame(a)
+    Promise.all(vids.map((v) => { v.playbackRate = speed; return v.play().catch(() => {}) })).then(() => requestAnimationFrame(watchStop))
+  }
   $('pKeep').onclick = () => play(ed.first, ed.last)
   $('pLead').onclick = () => play(0, ed.first)
   $('pTail').onclick = () => play(ed.last, N() - 1)
   document.querySelectorAll('.sp').forEach((b) => b.onclick = () => { speed = +b.dataset.s; document.querySelectorAll('.sp').forEach((x) => x.classList.toggle('on', x === b)); vids.forEach((v) => v.playbackRate = speed) })
   $('noLead').onclick = () => { ed.first = 0; ed.dirty = true; drawTL(); seekFrame(0) }
   $('noTail').onclick = () => { ed.last = N() - 1; ed.dirty = true; drawTL(); seekFrame(ed.last) }
-  $('toAuto').onclick = async () => { ed.dirty = false; await cmd('clear_manual', { episode: ed.episode }) }
+  $('toAuto').onclick = async () => {
+    // 저장하지 않고 끈 범위도 함께 되돌린다 — 직접 정했던 에피소드면 그때의 자동값, 아니면 지금 자동값
+    const auto = ed.e.manual ? ed.e.manual.auto : { first: ed.e.first_kept, last: ed.e.last_kept }
+    ed.first = auto.first; ed.last = auto.last; ed.dirty = false; drawTL(); seekFrame(ed.first)
+    if (ed.e.manual) await cmd('clear_manual', { episode: ed.episode })
+  }
   $('save').onclick = async () => { ed.dirty = false; await cmd('set_manual', { episode: ed.episode, first: ed.first, last: ed.last }); drawTL() }
   $('edClose').onclick = () => { $('editor').style.display = 'none'; vids.forEach((v) => v.pause()); ed = null; renderPreview(lastKv) }
 
@@ -234,7 +253,8 @@
     $('phase').textContent = kv.phase || (d.state === 'running' ? '준비 중' : '꺼짐')
     $('detail').textContent = kv.detail || ''
     $('target').textContent = kv.target ? `새 사본 이름: ${kv.target}` : ''
-    const ready = d.state === 'running' && (kv.phase === '미리보기 끝' || kv.phase === '끝')
+    // 미리보기가 있으면 누를 수 있다 — 거절(만들지 못함)·실패·확인 필요 뒤에도 다시 누른다. 읽는 중·만드는 중만 막는다
+    const ready = d.state === 'running' && !!kv.preview && kv.phase !== '미리보기 중' && kv.phase !== '만드는 중'
     $('build').disabled = !ready || busy
     $('build').textContent = kv.result ? '조정한 대로 새 이름으로 다시 만들기' : '정리본 만들기'
     if (document.activeElement !== $('dstName') && !dsDirty) $('dstName').value = kv.target || ''

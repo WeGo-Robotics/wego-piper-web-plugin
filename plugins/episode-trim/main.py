@@ -60,7 +60,7 @@ class Main(Plugin):
         return r.json()
 
     def read_episodes(self, detail: dict) -> dict:
-        """에피소드마다 (상태, 명령). 묶음 API 는 카메라 사진도 넣으므로 카메라 하나·첫 장면만 고르게 해 가볍게 둔다."""
+        """에피소드마다 (상태, 명령). 묶음 API 는 카메라 사진도 넣으므로 카메라 하나·사진 몇 장만 고르게 해 가볍게 둔다."""
         cams = image_cams(detail)
         q = (f"cams={quote(cams[0])}&" if cams else "") + "at=every:100000"
         eps = sorted(int(e["episode_index"]) for e in detail.get("episodes") or [] if "episode_index" in e)
@@ -131,8 +131,8 @@ class Main(Plugin):
             return False
         try:
             self.detail = self.dataset(self.src_id)
-        except RuntimeError as e:
-            self.state(phase="읽기 실패", detail=str(e))
+        except (RuntimeError, OSError) as e:          # OSError: 게이트웨이 연결 끊김·시간 초과
+            self.state(phase="읽기 실패", detail=str(e)[:300])
             return False
         if self.detail is None:
             self.state(phase="못 찾음", detail=f"{self.src_id} 를 찾지 못했습니다 — 로컬에 녹화한 데이터셋만 정리할 수 있습니다")
@@ -142,6 +142,17 @@ class Main(Plugin):
             return False
         return True
 
+    def drop_stale_manual(self):
+        """직접 정한 범위는 [첫, 끝, 그때 에피소드 길이] 로 남긴다. 길이가 바뀌었거나 없는 에피소드면
+        (데이터셋에서 에피소드를 지워 번호가 당겨진 경우 등) 엉뚱한 에피소드에 붙지 않게 버린다."""
+        stale = [ep for ep, v in self.manual.items()
+                 if ep not in self.episodes or (len(v) > 2 and int(v[2]) != len(self.episodes[ep][0]))]
+        if stale:
+            for ep in stale:
+                self.manual.pop(ep, None)
+            self.save_manual()
+            self.log.warning("에피소드 길이가 바뀌어 직접 정한 범위를 버림: %s", stale)
+
     def fps(self) -> float:
         return float((self.detail or {}).get("fps") or 0)
 
@@ -149,6 +160,7 @@ class Main(Plugin):
         if not self.episodes or self.fps() <= 0:
             self.state(phase="미리보기 실패", detail=f"{self.src_id} 에 읽을 에피소드가 없습니다")
             return
+        self.drop_stale_manual()
         summary, plans = analyze(self.episodes, self.fps(), self.params, self.manual)
         self.plans = plans
         eps = []
@@ -175,7 +187,12 @@ class Main(Plugin):
         if name == "select":
             src_id = str(args.get("source") or "").strip()
             new = str(args.get("name") or "").strip()
-            if new and not self.valid_name(new):
+            try:
+                bad = bool(new) and not self.valid_name(new)
+            except (RuntimeError, OSError) as e:
+                self.state(detail=f"이름을 확인하지 못했습니다: {e}"[:300])
+                return
+            if bad:
                 self.state(detail=f"새 사본 이름이 맞지 않습니다: {new} — 영문·숫자·_·- 와 '소유자/이름' 꼴, 없는 이름이어야 합니다")
                 return
             self.select(src_id, new)
@@ -183,18 +200,22 @@ class Main(Plugin):
         if not self.plans:
             self.state(detail="미리보기가 없습니다 — 데이터셋을 먼저 불러오세요")
             return
-        if self.result and name in ("set_manual", "clear_manual", "build"):
-            # 만든 뒤 다시 고치면 새 이름으로 다시 만든다 — 만든 사본은 그대로 둔다
-            try:
+        try:
+            # 만든 뒤 다시 고치거나, 그사이 같은 이름이 생겼으면(앞의 만들기가 Studio 에서 끝난 경우 등) 새 이름으로 —
+            # 있는 사본은 그대로 둔다
+            taken = name == "build" and self.dataset(self.dst_id) is not None
+            if (self.result and name in ("set_manual", "clear_manual", "build")) or taken:
                 self.dst_id = self.free_name(self.src_id)
-            except RuntimeError as e:
-                self.state(detail=str(e))
-                return
+        except (RuntimeError, OSError) as e:
+            self.state(detail=f"Studio 에서 데이터셋을 읽지 못했습니다: {e}"[:300])
+            return
+        if self.result and name in ("set_manual", "clear_manual", "build"):
             self.result = None
-            self.state(result=None, target=self.dst_id)
+        self.state(result=self.result, target=self.dst_id)
         if name == "set_manual":
             ep, first, last = int(args["episode"]), int(args["first"]), int(args["last"])
-            self.manual[ep] = [first, last]
+            pl = self.plans.get(ep)
+            self.manual[ep] = [first, last] + ([pl.n_before] if pl else [])
             self.save_manual()
             self.log.info("에피소드 %s 범위를 직접 정함: %s~%s", ep, first, last)
             self.preview()
@@ -230,9 +251,14 @@ class Main(Plugin):
                 return
             expect = sum(pl.n_after for pl in self.plans.values())
             t0 = time.time()
-            r = self.api.post(f"{ds_path(self.src_id)}/trim", timeout_s=60,
-                              json={"ranges": ranges, "note": self.note(), "new_repo_id": self.dst_id})
-            if not r.ok:
+            try:
+                r = self.api.post(f"{ds_path(self.src_id)}/trim", timeout_s=60,
+                                  json={"ranges": ranges, "note": self.note(), "new_repo_id": self.dst_id})
+            except OSError as e:
+                # 응답을 못 받았다 — 요청이 Studio 에 닿았을 수도 있으니 편집이 끝나길 기다린 뒤 사본이 있는지로 판단한다
+                self.log.warning("자르기 요청 응답 없음: %s", e)
+                r = None
+            if r is not None and not r.ok:
                 why = r.detail or str(r.status)      # 409 는 녹화·추론·다른 편집과 겹쳤거나 이름이 이미 있을 때 — Studio 가 이유를 준다
                 self.state(phase="만들지 못함", detail=f"만들지 못했습니다: {why}")
                 self.log.warning("자르기 요청 거절: %s %s", r.status, r.detail)
@@ -243,6 +269,9 @@ class Main(Plugin):
             if done is None:
                 return
             state, log = done
+            if r is None and self.dataset(self.dst_id) is None:
+                self.state(phase="만들지 못함", detail="Studio 의 응답을 받지 못했고 새 사본도 없습니다 — 연결을 확인하고 다시 누르세요")
+                return
             if state == "error":
                 self.state(phase="실패", detail=f"{self.dst_id} 를 만들지 못했습니다 — " + (" / ".join(log[-2:]) or "편집 로그 없음"))
                 self.log.warning("자르기 실패: %s", log)
@@ -257,7 +286,7 @@ class Main(Plugin):
                      if not isinstance(cut.get(ep), dict) or [cut[ep].get("first"), cut[ep].get("last")] != [a, b]]
             ok = got == expect and not wrong
             text = (f"프레임 {got}개, 범위 {len(ranges)}개 모두 요청과 같음" if ok else
-                    f"요청과 다름 — 프레임 {got}개(기대 {expect}개)" + (f", 범위가 다른 에피소드 {wrong[:5]}" if wrong else ""))
+                    f"요청과 다름 — 프레임 {got}개(기대 {expect}개)" + (f", 범위가 다른 에피소드 {[int(e) + 1 for e in wrong[:5]]}" if wrong else ""))
             seconds = round(time.time() - t0, 1)
             self.result = {"target": self.dst_id, "seconds": seconds, "verify": {"ok": ok, "text": text},
                            "manual": sorted(self.manual)}
@@ -275,8 +304,11 @@ class Main(Plugin):
         오래 걸리면 None(자르기는 Studio 에서 계속 돈다). 플러그인을 끄면 self.sleep 이 PluginStop 을 던진다."""
         deadline = time.monotonic() + BUILD_WAIT_S
         while time.monotonic() < deadline:
-            r = self.api.get("/api/datasets/edit-status", timeout_s=10)
-            st = r.json() if r.ok else None
+            try:
+                r = self.api.get("/api/datasets/edit-status", timeout_s=10)
+                st = r.json() if r.ok else None
+            except OSError:                          # 게이트웨이를 다시 켜는 중 등 — 자르기는 Studio 에서 계속 돈다
+                st = None
             if isinstance(st, dict) and not st.get("running"):
                 return str(st.get("state") or ""), [str(x) for x in st.get("log") or []]
             self.sleep(POLL_S)
