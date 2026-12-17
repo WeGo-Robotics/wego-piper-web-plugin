@@ -295,9 +295,13 @@ class Main(Plugin):
             seconds = round(time.time() - t0, 1)
             self.result = {"target": self.dst_id, "seconds": seconds, "verify": {"ok": ok, "text": text},
                            "manual": sorted(self.manual)}
-            self.state(phase="끝" if ok else "확인 필요", result=self.result,
-                       detail=f"{self.dst_id} 를 만들었습니다 ({seconds}초). 확인: {text}. 학습 화면의 데이터셋 목록에 보입니다")
-            self.log.info("만들기 끝: %s, %s, 직접 조정 %s", self.dst_id, text, sorted(self.manual))
+            try:
+                self.dst_id = self.free_name(self.src_id)   # 방금 만든 이름은 이제 쓰였으니 화면에는 다음에 쓸 이름을 보인다
+            except (RuntimeError, *NET_ERRORS):
+                pass                                         # 다시 누를 때 한 번 더 확인한다
+            self.state(phase="끝" if ok else "확인 필요", result=self.result, target=self.dst_id,
+                       detail=f"{self.result['target']} 를 만들었습니다 ({seconds}초). 확인: {text}. 학습 화면의 데이터셋 목록에 보입니다")
+            self.log.info("만들기 끝: %s, %s, 직접 조정 %s", self.result["target"], text, sorted(self.manual))
         except PluginStop:
             return                                   # 플러그인을 끄는 중 — 자르기는 Studio 에서 계속 돈다
         except Exception as e:  # noqa: BLE001 — 화면에 이유를 보여 준다

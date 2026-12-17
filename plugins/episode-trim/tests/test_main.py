@@ -83,12 +83,16 @@ def test_build_without_an_answer_but_with_the_copy_is_checked_as_usual(tmp_path,
     copy = {"total_frames": 5, "trim": {"episodes": {"0": {"first": 2, "last": 6}}}}
     api = FakeApi({"POST /api/datasets/me/apple/trim": [OSError("no answer")],
                    "GET /api/datasets/edit-status": [Resp(200, {"running": False, "state": "done", "log": []})],
+                   "GET /api/datasets/me/apple_trim_2": [Resp(404)],
                    "GET /api/datasets/me/apple_trim": [Resp(200, copy)]})
     m = make(api, tmp_path)
     m.plans = {0: SimpleNamespace(n_after=5)}
     monkeypatch.setattr(M, "trim_ranges", lambda plans: {"0": [2, 6]})
     m.run_build()
     assert m.kv["phase"] == "끝" and m.result["verify"]["ok"]
+    # 만든 이름은 결과에 남고, 화면의 '새 사본 이름'은 다음에 쓸 이름으로 바뀐다
+    assert m.result["target"] == "me/apple_trim" and m.kv["target"] == "me/apple_trim_2"
+    assert m.kv["detail"].startswith("me/apple_trim 를 만들었습니다")
 
 
 def test_build_again_after_the_name_was_taken_picks_a_new_name(tmp_path, monkeypatch):
