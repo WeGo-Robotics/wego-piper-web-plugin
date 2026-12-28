@@ -22,6 +22,7 @@ It never modifies the platform source.
 | [defm-probe](plugins/defm-probe/) | Feeds RealSense depth into DeFM, a depth-pretrained encoder, and shows feature PCA and click similarity side by side with ImageNet ResNet18 (depth grayscale and color). A sanity check before putting depth into a policy. |
 | [episode-check](plugins/episode-check/) | Checks each episode right after it is recorded and shows a verdict (usable / trim / review / re-record) with the reason. |
 | [find-words](plugins/find-words/) | Finds things in the camera image from plain words you type ("red box", "blue cube") and publishes them as detections. No training. Runs on this machine only. |
+| [grid-guide](plugins/grid-guide/) | Draws a numbered grid (A1, B3, …) over a camera view, so objects are placed in the same cell while recording. The grid is not recorded. |
 | [record-setup](plugins/record-setup/) | Compares the current follower arm pose with a saved start pose joint by joint, so each recording starts from the same pose. It never moves the arm. |
 
 The latest version of each plugin is the highest-numbered zip in [`release/`](release/).
