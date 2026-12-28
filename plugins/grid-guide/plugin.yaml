@@ -1,0 +1,39 @@
+# 격자 도우미 — 카메라 영상 위에 바둑판 격자와 칸 번호(A1, B3 …)를 그려, 데이터를 수집할 때 물품을 같은 칸에 놓게 돕는다.
+#   카메라(shm) ──▶ grid-guide ──(프리뷰 det_grid_guide: 격자를 겹친 영상)──▶ 화면
+# 영상만 읽고 그린다 — 카메라를 열지도, 팔을 움직이지도 않는다. 녹화되는 영상에는 격자가 들어가지 않는다.
+name: grid-guide
+version: 0.4.0
+requires: { piper: ">=0.5.27" }
+title: "격자 도우미"
+description: "카메라 영상 위에 바둑판 격자와 칸 번호(A1, B3 …)를 겹쳐 그린다 — 수집할 때 물품을 같은 칸에 놓는 용도"
+entry: main.py
+python: system
+ui: server
+
+cameras:
+  - { key: watch, label: "카메라 (위 카메라)", required: true }
+
+config:
+  - { key: cols, kind: number, default: 4, min: 1, max: 26, step: 1, label: "가로 칸 수 (A, B, C …)" }
+  - { key: rows, kind: number, default: 3, min: 1, max: 26, step: 1, label: "세로 칸 수 (1, 2, 3 …)" }
+  - { key: tl_x, kind: number, default: 11, min: 0, max: 100, step: 0.5, label: "왼쪽 위 모서리 가로 위치 (화면 폭의 %)" }
+  - { key: tl_y, kind: number, default: 17, min: 0, max: 100, step: 0.5, label: "왼쪽 위 모서리 세로 위치 (화면 높이의 %)" }
+  - { key: tr_x, kind: number, default: 93, min: 0, max: 100, step: 0.5, label: "오른쪽 위 모서리 가로 위치 (화면 폭의 %)" }
+  - { key: tr_y, kind: number, default: 17, min: 0, max: 100, step: 0.5, label: "오른쪽 위 모서리 세로 위치 (화면 높이의 %)" }
+  - { key: br_x, kind: number, default: 97, min: 0, max: 100, step: 0.5, label: "오른쪽 아래 모서리 가로 위치 (화면 폭의 %)" }
+  - { key: br_y, kind: number, default: 83, min: 0, max: 100, step: 0.5, label: "오른쪽 아래 모서리 세로 위치 (화면 높이의 %)" }
+  - { key: bl_x, kind: number, default: 3.7, min: 0, max: 100, step: 0.5, label: "왼쪽 아래 모서리 가로 위치 (화면 폭의 %)" }
+  - { key: bl_y, kind: number, default: 83, min: 0, max: 100, step: 0.5, label: "왼쪽 아래 모서리 세로 위치 (화면 높이의 %)" }
+  - { key: line_px, kind: number, default: 2, min: 1, max: 6, step: 1, label: "선 굵기(px)" }
+  - { key: labels, kind: bool, default: true, label: "칸 번호 표시" }
+  - { key: preview_width, kind: number, default: 1280, min: 320, max: 1920, step: 40, label: "표시 영상 폭(px) — 작을수록 가볍다" }
+  - { key: fps, kind: number, default: 10, min: 1, max: 30, step: 1, label: "갱신 주기(fps)" }
+
+permissions: []
+
+outputs:
+  previews: ["det_grid_guide"]
+  state:
+    - { key: phase, label: "단계" }
+    - { key: grid, label: "격자" }
+    - { key: fps, label: "갱신 fps" }
