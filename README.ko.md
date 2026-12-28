@@ -22,6 +22,7 @@
 | [defm-probe](plugins/defm-probe/) | RealSense depth 를 깊이 전용 사전학습 인코더(DeFM)에 넣어 특징 PCA·클릭 유사도를 ImageNet ResNet18(depth 회색조·컬러)과 나란히 보여 준다. 정책에 depth 를 넣기 전 새니티 체크 |
 | [episode-check](plugins/episode-check/) | 녹화 중 에피소드가 끝날 때마다 팔 움직임을 점검해 '사용 가능 / 트리밍 대상 / 검토 필요 / 재녹화 필요'와 이유를 보여 준다 |
 | [find-words](plugins/find-words/) | 찾을 말("red box", "blue cube")을 적으면 카메라 영상에서 찾아 이름과 네모를 검출로 올린다. 학습이 필요 없고 이 기계 안에서만 돈다 |
+| [handover-switch](plugins/handover-switch/) | 추론에 올려 둔 정책 A 가 끝나면(팔이 움직였다가 접힌 자세로 돌아와 멈춤) 정책 B 로 바꾸고, B 가 끝나면 다시 A 로 돌아가 이어 간다 |
 | [record-setup](plugins/record-setup/) | 저장한 시작 자세와 지금 팔(팔로워) 자세를 관절별로 비교해, 녹화를 같은 자세에서 시작하게 돕는다. 팔은 움직이지 않는다 |
 
 플러그인마다 최신 버전은 [`release/`](release/) 에서 번호가 가장 큰 zip 이다.
