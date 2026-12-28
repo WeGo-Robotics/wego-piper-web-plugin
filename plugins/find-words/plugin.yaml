@@ -1,0 +1,39 @@
+# 말로 찾기 — 적은 말을 카메라 영상에서 찾아 검출로 올린다. 정해진 80종에 없는 것(분류 통, 색깔 블록)도 부른다.
+#   카메라(shm, 읽기만) ──▶ find-words ──(검출 words_<스트림>)──▶ 화면 · 다른 플러그인 · Elbowroom 의 [물건]
+#   모델은 이 기계 안에서 돈다 — 영상은 밖으로 나가지 않는다. 처음 한 번 가중치(약 690MB)를 받는다. 팔은 움직이지 않는다
+name: find-words
+version: 0.1.0
+requires: { piper: ">=0.5.20" }
+title: "말로 찾기"
+description: "찾을 말을 적으면 카메라 영상에서 찾아 이름과 네모를 검출로 올린다. 학습 없이 쓰고, 영상은 이 기계 밖으로 나가지 않는다"
+entry: main.py
+python: system
+
+cameras:
+  - { key: cam1, label: "카메라 1", required: true }
+  - { key: cam2, label: "카메라 2", required: false }
+  - { key: cam3, label: "카메라 3", required: false }
+
+config:
+  - key: words
+    kind: text
+    multiline: true
+    default: |-
+      red box=빨간 통
+      blue cube=파란 큐브
+    label: "찾을 말 (한 줄에 하나, 영어=보일 이름)"
+  - { key: every_s, kind: number, default: 2, min: 0.2, max: 3, step: 0.1, label: "찾는 간격(초)" }
+  - { key: conf, kind: number, default: 0.3, min: 0.05, max: 1, step: 0.05, label: "신뢰도" }
+  - { key: device, kind: select, default: "cuda:0", options: ["cuda:0", "cpu"], label: "장치" }
+  - { key: preview, kind: bool, default: true, label: "표시 프리뷰 발행" }
+
+permissions: []
+
+resources:
+  gpu: true
+
+outputs:
+  state:
+    - { key: phase, label: "단계" }
+    - { key: found, label: "찾은 것" }
+    - { key: ms, label: "한 장(ms)" }
