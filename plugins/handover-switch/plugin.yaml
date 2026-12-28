@@ -1,0 +1,40 @@
+# A→B 전환 — 한 추론에 올려 둔 두 정책(A: 왼팔이 집어 QR 보이고 놓기, B: 오른팔이 받아 상자에)을 이어 준다.
+#   왼팔 상태(shm) ─▶ "움직였다가 접힌 자세로 돌아와 멈췄다" ─▶ POST /api/params/policy B ─▶ 오른팔 같은 판정 ─▶ 다시 A (되풀이)
+# 추론은 추론 화면에서 사람이 시작한다(체크포인트·팔·카메라는 거기서) — 이 플러그인은 켜 두기만 한다.
+# 설정에서 어느 체크포인트가 A(왼팔)·B(오른팔)인지 목록에서 고르면, 올려 둔 정책 이름이 무엇이든 경로로 찾는다.
+name: handover-switch
+version: 0.5.0
+requires: { piper: ">=0.5.27" }
+title: "A→B 전환 (넘겨주기)"
+description: "추론에 올려 둔 정책 A 가 끝나면(팔이 움직였다가 접힌 자세로 돌아와 멈춤) 정책 B 로 바꾸고, B 도 끝나면 다시 A 로 돌아가 계속 이어 간다(멈추는 것은 사람이 추론 화면에서)"
+entry: main.py
+python: system
+
+config:
+  - { key: ckpt_a, kind: model, label: "정책 A 체크포인트 (왼팔: 집어 QR 보이고 놓기) — 추론 화면에 올린 것 중 어느 것이 A 인가. 비우면 정책 이름 A·B 를 찾는다" }
+  - { key: ckpt_b, kind: model, label: "정책 B 체크포인트 (오른팔: 받아 상자에) — 추론 화면의 [+ 함께 올릴 정책] 에 올린 것" }
+  - { key: home_tol, kind: number, default: 12, min: 2, max: 40, step: 1, label: "접힌 자세 허용 오차 — 관절1~3 이 시작 자세에서 이만큼 안이면 돌아온 것 (-100..100 눈금, 손목은 안 본다)" }
+  - { key: moved_min, kind: number, default: 20, min: 5, max: 80, step: 1, label: "움직임으로 치는 크기 — 시작 자세에서 이만큼 벗어난 적이 있어야 끝날 수 있다 (시작하자마자 전환 방지)" }
+  - { key: settle_s, kind: number, default: 1.0, min: 0.3, max: 5, step: 0.1, label: "정지 유지 시간(초) — 이 시간 동안 안 움직여야 끝난 것" }
+  - { key: still_eps, kind: number, default: 1.5, min: 0.2, max: 10, step: 0.1, label: "정지로 보는 크기 — 정지 유지 시간 동안 관절1~6 의 변화폭이 이 안" }
+  - { key: poll_hz, kind: number, default: 10, min: 2, max: 20, step: 1, label: "판정 주기(Hz)" }
+  - { key: dry_run, kind: bool, default: false, label: "드라이런 (판정·기록만 — 정책을 바꾸지도 멈추지도 않는다)" }
+
+permissions:
+  - plugins.read      # 상태를 내는 왼·오른 팔로워 찾기
+  - inference.read    # 지금 어느 정책이 도는가
+  - params.write      # 정책 바꾸기 · 유지
+
+resources:
+  gpu: false
+  heartbeat: false
+
+outputs:
+  state:
+    - { key: phase, label: "단계" }
+    - { key: active, label: "지금 정책" }
+    - { key: moved, label: "움직인 크기" }
+    - { key: home_dist, label: "접힌 자세와의 거리" }
+    - { key: elapsed_s, label: "경과(초)" }
+    - { key: cycles, label: "끝낸 횟수" }
+    - { key: note, label: "알림" }
