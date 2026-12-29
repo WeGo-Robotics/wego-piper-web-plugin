@@ -20,6 +20,7 @@ It never modifies the platform source.
 | Plugin | What it does |
 |---|---|
 | [barcode](plugins/barcode/) | Reads barcodes and QR codes only inside a region you drag on the camera view and publishes them as detections. Codes outside the region are shown in gray and ignored. A ledger page lets you name each code. |
+| [barcode-switch](plugins/barcode-switch/) | Switches the running policy to the right-arm policy that matches the QR number read by `barcode`, and back to the left-arm policy when the right arm returns. Holds the run if no QR was read. |
 | [defm-probe](plugins/defm-probe/) | Feeds RealSense depth into DeFM, a depth-pretrained encoder, and shows feature PCA and click similarity side by side with ImageNet ResNet18 (depth grayscale and color). A sanity check before putting depth into a policy. |
 | [episode-check](plugins/episode-check/) | Checks each episode right after it is recorded and shows a verdict (usable / trim / review / re-record) with the reason. |
 | [find-words](plugins/find-words/) | Finds things in the camera image from plain words you type ("red box", "blue cube") and publishes them as detections. No training. Runs on this machine only. |

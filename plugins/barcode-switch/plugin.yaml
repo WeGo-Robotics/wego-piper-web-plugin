@@ -1,0 +1,45 @@
+# QR 분류 전환 — 한 추론에 올려 둔 정책들(A: 왼팔 집기→QR→놓기, B 여러 개: 오른팔이 물건별 칸에)을 QR 번호로 골라 잇는다.
+#   바코드 읽기 플러그인(검출 barcode) ─▶ 왼팔이 도는 동안 읽은 번호를 기억 ─▶ 왼팔이 돌아와 멈추면 그 번호의 B 로
+#   ─▶ 오른팔이 돌아와 멈추면 다시 A (되풀이). 추론은 추론 화면에서 사람이 시작·정지한다.
+# ⚠ "바코드 읽기" 플러그인이 같이 켜져 있어야 한다.
+name: barcode-switch
+version: 0.1.1
+requires: { piper: ">=0.5.27" }
+title: "QR 분류 전환"
+description: "왼팔이 보여 준 QR 번호에 맞는 오른팔 모델로 바꿔 분류한다 — 바코드 읽기 플러그인이 켜져 있어야 한다"
+entry: main.py
+python: system
+
+config:
+  - { key: ckpt_a, kind: model, label: "왼팔 모델 (집기→QR→놓기) — 추론 화면의 첫 정책" }
+  - { key: code_1, kind: text, default: "ITEM-01", label: "1번 바코드 번호 (빨간색 큐브)" }
+  - { key: ckpt_1, kind: model, label: "1번 오른팔 모델" }
+  - { key: code_2, kind: text, default: "ITEM-02", label: "2번 바코드 번호 (노란색 큐브)" }
+  - { key: ckpt_2, kind: model, label: "2번 오른팔 모델" }
+  - { key: code_3, kind: text, default: "ITEM-03", label: "3번 바코드 번호 (파란색 큐브)" }
+  - { key: ckpt_3, kind: model, label: "3번 오른팔 모델" }
+  - { key: code_4, kind: text, default: "ITEM-04", label: "4번 바코드 번호 (초록색 큐브)" }
+  - { key: ckpt_4, kind: model, label: "4번 오른팔 모델" }
+  - { key: home_tol, kind: number, default: 12, min: 2, max: 40, step: 1, label: "접힌 자세 허용 오차 — 관절1~3 이 시작 자세에서 이만큼 안이면 돌아온 것" }
+  - { key: moved_min, kind: number, default: 20, min: 5, max: 80, step: 1, label: "움직임으로 치는 크기 — 이만큼 벗어난 적이 있어야 끝날 수 있다" }
+  - { key: settle_s, kind: number, default: 1.0, min: 0.3, max: 5, step: 0.1, label: "정지 유지 시간(초)" }
+  - { key: still_eps, kind: number, default: 1.5, min: 0.2, max: 10, step: 0.1, label: "정지로 보는 크기 — 정지 유지 시간 동안 관절1~6 의 변화폭이 이 안" }
+  - { key: poll_hz, kind: number, default: 10, min: 2, max: 20, step: 1, label: "판정 주기(Hz)" }
+  - { key: dry_run, kind: bool, default: false, label: "드라이런 (판정·기록만 — 정책을 바꾸지 않는다)" }
+
+permissions:
+  - plugins.read      # 상태를 내는 왼·오른 팔로워 찾기
+  - inference.read    # 지금 어느 정책이 도는가
+  - params.write      # 정책 바꾸기 · 유지
+
+resources:
+  gpu: false
+  heartbeat: false
+
+outputs:
+  state:
+    - { key: phase, label: "단계" }
+    - { key: code, label: "읽은 번호" }
+    - { key: active, label: "지금 정책" }
+    - { key: cycles, label: "끝낸 횟수" }
+    - { key: note, label: "알림" }
