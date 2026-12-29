@@ -19,6 +19,7 @@
 
 | 플러그인 | 하는 일 |
 |---|---|
+| [barcode](plugins/barcode/) | 카메라 화면에 드래그로 그린 인식 영역 안의 바코드·QR 만 읽어 검출로 올린다. 영역 밖 코드는 회색으로 보이고 무시한다. 장부 화면에서 번호마다 물품 이름을 붙인다 |
 | [defm-probe](plugins/defm-probe/) | RealSense depth 를 깊이 전용 사전학습 인코더(DeFM)에 넣어 특징 PCA·클릭 유사도를 ImageNet ResNet18(depth 회색조·컬러)과 나란히 보여 준다. 정책에 depth 를 넣기 전 새니티 체크 |
 | [episode-check](plugins/episode-check/) | 녹화 중 에피소드가 끝날 때마다 팔 움직임을 점검해 '사용 가능 / 트리밍 대상 / 검토 필요 / 재녹화 필요'와 이유를 보여 준다 |
 | [find-words](plugins/find-words/) | 찾을 말("red box", "blue cube")을 적으면 카메라 영상에서 찾아 이름과 네모를 검출로 올린다. 학습이 필요 없고 이 기계 안에서만 돈다 |

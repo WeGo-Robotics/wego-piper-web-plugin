@@ -1,0 +1,36 @@
+# 바코드·QR 읽기 — 카메라 프레임을 디코딩해 읽은 글자를 검출로 올린다.
+#   카메라(shm) ──▶ barcode ──(검출 piper:vision:barcode, label = 읽은 글자)──▶ 화면 · 다른 플러그인 · LLM
+#   읽은 코드는 장부(codes.json)에 쌓이고, "UI 보기" 화면에서 번호 옆에 물품 이름만 적는다 — 이름이 있으면 검출 label 이 이름이 된다
+#   같은 화면에서 카메라 화면 위에 네모(인식 영역)를 그리면 그 안의 코드만 읽는다(region.json, 화면 비율)
+# 디코더는 zxing-cpp(Apache-2.0)라 `python: venv` — 상세의 [의존 설치] 가 먼저다.
+name: barcode
+version: 0.5.1
+requires: { piper: ">=0.5.28" }
+title: "바코드 읽기"
+description: "카메라에 비친 바코드·QR 을 읽어 읽은 글자를 검출로 올린다 (1D·QR·DataMatrix 등)"
+entry: main.py
+python: venv
+ui: server
+
+cameras:
+  - { key: watch, label: "카메라", required: true }
+
+config:
+  - { key: formats, kind: text, default: "", label: "읽을 형식 (쉼표, 비우면 전부 — 예: Code128, QRCode)" }
+  - { key: fps, kind: number, default: 5, min: 0.5, max: 30, step: 0.5, label: "읽기 주기(fps)" }
+  - { key: repeat_s, kind: number, default: 3, min: 0, max: 60, step: 0.5, label: "같은 코드를 다시 알리는 간격(초)" }
+  - { key: preview, kind: bool, default: true, label: "표시 프리뷰 발행" }
+  - { key: history, kind: bool, default: false, label: "읽은 이력을 파일로 남기기 (reads.jsonl — 읽은 시각·코드·이름)" }
+  - { key: record, kind: bool, default: false, label: "카메라 화면 녹화 (박스 포함 JPG, 읽기 주기만큼 — 5fps 기준 1분에 약 15MB)" }
+
+permissions: []
+
+outputs:
+  detections: ["barcode"]
+  previews: ["det_barcode"]
+  state:
+    - { key: phase, label: "단계" }
+    - { key: last, label: "마지막 코드" }
+    - { key: name, label: "물품 이름" }
+    - { key: reads, label: "읽은 횟수" }
+    - { key: scan_fps, label: "읽기 fps" }
